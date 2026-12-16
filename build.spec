@@ -9,9 +9,7 @@ a = Analysis(
     pathex=[str(BASE)],
     binaries=[],
     datas=[
-        (str(BASE / 'templates'), 'templates'),
-        (str(BASE / 'static'), 'static'),
-        (str(BASE / 'assets'), 'assets'),
+        (str(BASE / d), d) for d in ('templates', 'static', 'assets') if (BASE / d).is_dir()
     ],
     hiddenimports=[
         'flask', 'openpyxl', 'win32com', 'win32com.client', 'pythoncom',
