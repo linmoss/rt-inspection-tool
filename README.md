@@ -42,6 +42,19 @@ python app.py
 "C:\path\to\python.exe" app.py
 ```
 
+### 打包成免安装 exe（Windows）
+
+代码已支持打包为单文件、无黑窗口的 exe：内置资源（模板、页面）随 exe 一起打包，
+用户数据（`data/`、`output/`）自动写在 exe 所在目录，重启不丢。构建方式：
+
+```bash
+pip install pyinstaller
+pyinstaller build.spec --noconfirm --clean
+```
+
+生成的 exe 在 `dist/RT探伤委托单生成工具.exe`。首次启动需 10~15 秒解压模板。
+把 exe 单独放到一个文件夹使用即可，它会在旁边自动创建 `data/` 和 `output/`。
+
 ## 目录结构
 
 ```
