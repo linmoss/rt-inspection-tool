@@ -1174,5 +1174,3 @@ if __name__ == "__main__":
     if not SERVER_MODE and HOST in {"127.0.0.1", "localhost"} and "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
     app.run(host=HOST, port=PORT, debug=False, use_reloader=False)
-
-# e2e test marker
