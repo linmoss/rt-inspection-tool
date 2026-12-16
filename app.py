@@ -42,7 +42,12 @@ def task_progress(tid, lo, hi):
         task_set(tid, pct=round(lo + (hi - lo) * frac))
     return setp
 
-BASE = Path(__file__).resolve().parent
+# 打包exe后：APP_DIR 指向 exe 内的临时解压目录（内置资源），
+# USER_DIR 指向 exe 所在目录（用户数据，持久化，不随 exe 重建）。
+FROZEN = getattr(sys, "frozen", False)
+APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+USER_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+BASE = APP_DIR  # 兼容原有资源引用（assets/templates）
 
 
 def env_path(name, default):
@@ -62,9 +67,9 @@ def is_under(path, root):
 # RT_TOOL_DATA_DIR / RT_TOOL_OUTPUT_DIR / RT_TOOL_DB_PATH / RT_TOOL_TEMPLATE
 # RT_TOOL_HOST / RT_TOOL_PORT / RT_TOOL_API_BASE / RT_TOOL_SERVER_MODE
 # RT_TOOL_IMPORT_ROOTS（可选，限制允许导入的服务器目录，多个用分号/冒号分隔）
-DATA_DIR = env_path("RT_TOOL_DATA_DIR", BASE / "data")
-OUTPUT_DIR = env_path("RT_TOOL_OUTPUT_DIR", BASE / "output")
-TEMPLATE_PATH = env_path("RT_TOOL_TEMPLATE", BASE / "assets" / "template.xlsm")
+DATA_DIR = env_path("RT_TOOL_DATA_DIR", USER_DIR / "data")
+OUTPUT_DIR = env_path("RT_TOOL_OUTPUT_DIR", USER_DIR / "output")
+TEMPLATE_PATH = env_path("RT_TOOL_TEMPLATE", APP_DIR / "assets" / "template.xlsm")
 DB_PATH = env_path("RT_TOOL_DB_PATH", DATA_DIR / "app.db")
 HOST = os.environ.get("RT_TOOL_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RT_TOOL_PORT", "8765"))
@@ -75,7 +80,7 @@ IMPORT_ROOTS = [Path(p).expanduser() for p in (os.environ.get("RT_TOOL_IMPORT_RO
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-app = Flask(__name__)
+app = Flask(__name__, template_folder=str(APP_DIR / "templates"), static_folder=str(APP_DIR / "static"))
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
 
 # RT委托设置 行号（与 VBA 常量一致）

@@ -12,7 +12,8 @@ import subprocess
 import threading
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent
+import sys as _sys
+BASE = Path(getattr(_sys, "_MEIPASS", Path(__file__).resolve().parent))
 TPL_DIR = BASE / "assets"
 
 # Word 模板文件名

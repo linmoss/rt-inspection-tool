@@ -21,7 +21,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.page import PageMargins
 
-BASE = Path(__file__).resolve().parent
+import sys as _sys
+BASE = Path(getattr(_sys, "_MEIPASS", Path(__file__).resolve().parent))
 WELD_REC_TPL = BASE / "assets" / "焊接记录模板.xlsx"
 REPORT_TPL = BASE / "assets" / "template.xlsm"
 
