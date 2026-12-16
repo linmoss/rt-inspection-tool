@@ -1,0 +1,1176 @@
+# -*- coding: utf-8 -*-
+"""RT 探伤委托单生成工具（本地 Web 版）。
+
+逻辑 1:1 移植自焊接数据库.xlsm 中的 VBA 模块「RT委托单生成」。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import sys
+import threading
+import uuid
+import webbrowser
+from pathlib import Path
+
+from flask import Flask, jsonify, render_template, request, send_file
+from openpyxl import load_workbook
+from openpyxl.utils.cell import range_boundaries
+
+import features
+import sht3503
+
+# 后台任务进度：task_id -> {state, pct, msg, result, error}
+TASKS = {}
+TASKS_LOCK = threading.Lock()
+
+
+def task_set(tid, **kw):
+    with TASKS_LOCK:
+        if tid in TASKS:
+            TASKS[tid].update(kw)
+
+
+def task_progress(tid, lo, hi):
+    def setp(frac):
+        task_set(tid, pct=round(lo + (hi - lo) * frac))
+    return setp
+
+BASE = Path(__file__).resolve().parent
+
+
+def env_path(name, default):
+    raw = os.environ.get(name, "").strip()
+    return Path(raw).expanduser() if raw else Path(default)
+
+
+def is_under(path, root):
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+# 服务器部署时可只改环境变量，无需改代码：
+# RT_TOOL_DATA_DIR / RT_TOOL_OUTPUT_DIR / RT_TOOL_DB_PATH / RT_TOOL_TEMPLATE
+# RT_TOOL_HOST / RT_TOOL_PORT / RT_TOOL_API_BASE / RT_TOOL_SERVER_MODE
+# RT_TOOL_IMPORT_ROOTS（可选，限制允许导入的服务器目录，多个用分号/冒号分隔）
+DATA_DIR = env_path("RT_TOOL_DATA_DIR", BASE / "data")
+OUTPUT_DIR = env_path("RT_TOOL_OUTPUT_DIR", BASE / "output")
+TEMPLATE_PATH = env_path("RT_TOOL_TEMPLATE", BASE / "assets" / "template.xlsm")
+DB_PATH = env_path("RT_TOOL_DB_PATH", DATA_DIR / "app.db")
+HOST = os.environ.get("RT_TOOL_HOST", "127.0.0.1")
+PORT = int(os.environ.get("RT_TOOL_PORT", "8765"))
+API_BASE = os.environ.get("RT_TOOL_API_BASE", "").rstrip("/")
+SERVER_MODE = os.environ.get("RT_TOOL_SERVER_MODE", "").strip().lower() in {"1", "true", "yes"}
+IMPORT_ROOTS = [Path(p).expanduser() for p in (os.environ.get("RT_TOOL_IMPORT_ROOTS") or "").split(os.pathsep) if p.strip()]
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
+
+# RT委托设置 行号（与 VBA 常量一致）
+SETTING_ROWS = {
+    "project": 3, "client": 4, "pipe": 5, "equip": 6, "order": 7,
+    "std": 8, "tech": 9, "site": 10, "time": 11, "part": 12,
+    "pos": 13, "heat": 14, "surf": 15, "prefix": 16, "contact": 17,
+    "phone": 18, "owner": 19, "date": 20, "type": 21, "dir": 22,
+}
+
+# 焊缝信息 列号（与 VBA 常量一致；注意二次编号是 AD=30，不是 AE）
+WELD_COLS = {
+    "line": 4, "unit": 5, "weld_no": 7, "spec": 10, "mat": 12,
+    "ratio": 14, "heat": 15, "welder": 16, "welder2": 17,
+    "method": 20, "rt1": 25, "rt2": 30, "note": 38,
+    "detect_time": 39, "groove": 41, "level": 42,
+}
+
+# 表头文字 -> 内部列号。导入时按表头名建立映射，精简模板与原 47 列数据库通用。
+# 注意「备注」出现两次，这里只取第一次（AL=38），第二个（AU=47）无代码使用。
+CANON_HEADER = {
+    "平面图号": 1, "图号": 2, "生成号": 3, "管线号": 4,
+    "管线号+等级（持更）": 5, "管道等级（持更）": 6, "焊口号": 7,
+    "是否为固定口": 8, "管工": 9, "外径X壁厚": 10, "吋径": 11, "材质": 12,
+    "焊接类型": 13, "探伤比例": 14, "是否需要热处理（Y/S）": 15,
+    "日报焊工": 16, "焊工辅助列": 17, "焊接日期": 18, "焊接位置": 19,
+    "焊接方法": 20, "焊材牌号": 21, "预制/安装": 22, "施工队伍": 23,
+    "返修": 24, "一次RT委托单编号": 25, "一次委托检测结果": 26,
+    "是否委托": 27, "焊接日期-日": 28, "实际预热温度": 29, "委托时间": 30,
+    "二次RT委托单编号": 31, "二次委托检测结果": 32, "非RT检测方法": 33,
+    "非RT检测委托单号": 34, "非RT检测委托时间": 35, "热处理委托": 36,
+    "硬度委托": 37, "备注": 38, "检测时机": 39, "检测方法": 40,
+    "坡口形式": 41, "合格等级": 42, "热处理报告编号": 43, "页码": 44,
+    "涂漆代号": 45, "保温代号": 46,
+}
+
+# 精简录入模板保留的列（内部列号），27 个在用列 + 用户指定保留的 2/9/19/21/44
+SLIM_COLS = [
+    2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    19, 20, 21, 22, 25, 26, 27, 30, 31, 32, 38, 39, 40, 41, 42, 44,
+]
+
+ROW0 = 17
+ROWMIN = 20
+ROWCAP = 40
+ROWLAST = 56
+
+
+# ------------------------------ 数据库 ------------------------------
+
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+# 3503 标准表表头字段：作为可保存的设置项（不依赖 Excel「RT委托设置」表）
+SHT_SETTINGS = {
+    "supervisor": "监理单位",
+    "builder": "施工单位",
+    "level": "管道级别",
+    "area": "区号",
+    "category": "检测类别号",
+}
+
+
+def init_db():
+    with db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY, label TEXT, value TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS welds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            src_row INTEGER UNIQUE,
+            line TEXT, unit TEXT, weld_no TEXT,
+            rt1 TEXT, rt2 TEXT,
+            spec TEXT, mat TEXT, ratio TEXT, heat TEXT,
+            welder TEXT, welder2 TEXT, method TEXT,
+            note TEXT, detect_time TEXT, groove TEXT, level TEXT,
+            payload TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS generations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT, codes TEXT, count INTEGER,
+            xlsx TEXT, pdf TEXT)""")
+    seed_settings_from_template()
+    # 确保 3503 表头字段在 settings 表里存在（可保存，不随导入覆盖）
+    with db() as conn:
+        for key, label in SHT_SETTINGS.items():
+            conn.execute("INSERT OR IGNORE INTO settings(key,label,value) VALUES(?,?,?)", (key, label, ""))
+
+def seed_settings_from_template():
+    with db() as conn:
+        if conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]:
+            return
+    if not TEMPLATE_PATH.exists():
+        return
+    wb = load_workbook(TEMPLATE_PATH, data_only=True, keep_vba=False)
+    ws = wb["RT委托设置"]
+    rows = []
+    for key, r in SETTING_ROWS.items():
+        label = nz(ws.cell(r, 1).value) or key
+        value = cell_text(ws.cell(r, 2).value)
+        rows.append((key, label, value))
+    with db() as conn:
+        conn.executemany("INSERT OR REPLACE INTO settings(key,label,value) VALUES(?,?,?)", rows)
+
+
+def cell_text(v):
+    if v is None:
+        return ""
+    if isinstance(v, (dt.datetime, dt.date)):
+        return v.isoformat()
+    return str(v).strip()
+
+
+def nz(v):
+    return "" if v is None else str(v).strip()
+
+
+# ------------------------------ VBA 辅助函数移植 ------------------------------
+
+def num_or_txt(v):
+    s = nz(v)
+    if not s:
+        return ""
+    try:
+        return float(s)
+    except ValueError:
+        return s
+
+
+def pct_txt(v):
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return ""
+        try:
+            d = float(s.rstrip("%"))
+            if s.endswith("%"):
+                return s
+        except ValueError:
+            return s
+    else:
+        try:
+            d = float(v)
+        except (TypeError, ValueError):
+            return nz(v)
+    if 0 < d <= 1:
+        d *= 100
+    if abs(d - int(d)) < 0.0001:
+        return str(int(d)) + "%"
+    return f"{d:.1f}%"
+
+
+def add_lst(lst, v):
+    v = nz(v)
+    if v and v not in lst:
+        lst.append(v)
+
+
+def lst(items, sep):
+    return sep.join(items)
+
+
+def mark_opt(opts, sel, mark="√", sep="  ", tail=""):
+    sel = nz(sel)
+    if "√" in sel or "□" in sel or "R" in sel:
+        return sel.strip()
+    out = ""
+    hit = False
+    for o in opts:
+        if not hit and sel and o.lower() in sel.lower():
+            out += mark + o + sep
+            hit = True
+        else:
+            out += "□" + o + sep
+    if tail:
+        out += tail
+    return out.strip()
+
+
+def parse_date(v):
+    if isinstance(v, dt.datetime):
+        return v.date()
+    if isinstance(v, dt.date):
+        return v
+    s = nz(v)
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y年%m月%d日"):
+        try:
+            return dt.datetime.strptime(s, fmt).date()
+        except ValueError:
+            pass
+    if re.fullmatch(r"\d{5}(\.\d+)?", s):
+        try:
+            return (dt.date(1899, 12, 30) + dt.timedelta(days=float(s)))
+        except ValueError:
+            return None
+    return None
+
+
+def date_txt(v):
+    d = parse_date(v)
+    if d:
+        return f"{d.year}年 {d.month} 月 {d.day} 日"
+    return nz(v) or date_txt(dt.date.today())
+
+
+def safe_name(s, used):
+    t = re.sub(r'[\\/\*\[\]:\'"?<>|]', "-", nz(s))[:25] or "未命名"
+    base = t
+    k = 1
+    while t in used:
+        k += 1
+        t = f"{base}({k})"
+    used.add(t)
+    return t
+
+
+def delete_rows_keep_merges(ws, start, amount):
+    """openpyxl 的 delete_rows 不修正合并区域与行高，这里手动搬运。"""
+    merges = [str(r) for r in ws.merged_cells.ranges]
+    heights = {i: ws.row_dimensions[i].height
+               for i in range(1, ws.max_row + 1)
+               if ws.row_dimensions[i].height is not None}
+    for rng in merges:
+        ws.unmerge_cells(rng)
+    ws.delete_rows(start, amount)
+    end = start + amount - 1
+    for rng in merges:
+        c1, r1, c2, r2 = range_boundaries(rng)
+        if r2 < start:
+            nr1, nr2 = r1, r2
+        elif r1 > end:
+            nr1, nr2 = r1 - amount, r2 - amount
+        else:
+            continue
+        ws.merge_cells(start_row=nr1, start_column=c1, end_row=nr2, end_column=c2)
+    for r, h in heights.items():
+        if r < start:
+            ws.row_dimensions[r].height = h
+        elif r > end:
+            ws.row_dimensions[r - amount].height = h
+
+
+# ------------------------------ 读取源表 ------------------------------
+
+def last_weld_row(ws, first_data_row=3, col_of=None):
+    if col_of is None:
+        col_of = lambda n: n
+    def col_last(c):
+        for r in range(ws.max_row, first_data_row - 1, -1):
+            if nz(ws.cell(r, col_of(c)).value):
+                return r
+        return first_data_row - 1
+    return max(col_last(c) for c in (4, 7, 16, 30, 10))
+
+
+def read_settings(wb):
+    if "RT委托设置" not in wb.sheetnames:
+        return {}
+    ws = wb["RT委托设置"]
+    out = {}
+    for key, r in SETTING_ROWS.items():
+        out[key] = cell_text(ws.cell(r, 2).value)
+    return out
+
+
+def read_welds(wb):
+    if "焊缝信息" not in wb.sheetnames:
+        raise ValueError("工作簿中缺少「焊缝信息」工作表")
+    ws = wb["焊缝信息"]
+    # 兼容表头在第 1 行（独立模板）或第 2 行（原数据库）的情况。
+    header_row = None
+    for r in range(1, min(6, ws.max_row) + 1):
+        if any(nz(ws.cell(r, c).value) == "焊口号" for c in range(1, min(ws.max_column, 47) + 1)):
+            header_row = r
+            break
+    first_data_row = (header_row + 1) if header_row else 3
+    # 表头名 -> 实际列号：精简模板列变少/错位也能正确读；读不到则回退到原固定列号。
+    colmap = {}
+    if header_row:
+        for c in range(1, ws.max_column + 1):
+            name = nz(ws.cell(header_row, c).value)
+            if name in CANON_HEADER:
+                colmap.setdefault(CANON_HEADER[name], c)
+    def col_of(n):
+        return colmap.get(n, n)
+    last = last_weld_row(ws, first_data_row, col_of)
+    rows = []
+    for r in range(first_data_row, last + 1):
+        def val(n):
+            return cell_text(ws.cell(r, col_of(n)).value)
+        rec = {"src_row": r}
+        for key, c in WELD_COLS.items():
+            rec[key] = val(c)
+        # 二次 RT 编号兼容：内部按 c30 取，表格里可能填在表头为「二次RT委托单编号」的 c31。
+        # 若 c30 空则回退到 c31，保证在 Excel 里按表头填写就能读到。
+        rec["rt2"] = val(30) or val(31)
+        payload = {f"c{c}": val(c) for c in range(1, 48)}
+        if not payload["c30"]:
+            payload["c30"] = payload["c31"]
+        rec["payload"] = json.dumps(payload, ensure_ascii=False)
+        rows.append(rec)
+    return rows
+
+
+def get_settings():
+    with db() as conn:
+        return {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM settings")}
+
+
+def get_settings_full():
+    with db() as conn:
+        return [dict(r) for r in conn.execute("SELECT key,label,value FROM settings ORDER BY key")]
+
+
+# ------------------------------ 页面与接口 ------------------------------
+
+@app.route("/")
+def index():
+    return render_template("index.html", api_base=API_BASE, server_mode=SERVER_MODE)
+
+
+@app.get("/api/health")
+def api_health():
+    """服务器部署健康检查：反向代理/监控可直接探活。"""
+    try:
+        with db() as conn:
+            welds = conn.execute("SELECT COUNT(*) FROM welds").fetchone()[0]
+    except Exception:
+        welds = -1
+    return jsonify(ok=True, service="rt-tool", version="1.0",
+                   time=dt.datetime.now().isoformat(timespec="seconds"),
+                   host=HOST, port=PORT, api_base=API_BASE,
+                   server_mode=SERVER_MODE, weld_count=welds)
+
+
+@app.get("/api/capabilities")
+def api_capabilities():
+    """ capabilities 接口：前端/外部系统据此判断当前环境的导出能力。"""
+    is_win = platform.system().lower() == "windows"
+    com_ready = is_win and importlib.util.find_spec("win32com") is not None
+    lo_ready = bool(shutil.which("libreoffice") or shutil.which("soffice"))
+    backend = "office_com" if com_ready else ("libreoffice" if lo_ready else "none")
+    return jsonify(
+        ok=True, api_version="1.0", os=platform.system(), mode="server" if SERVER_MODE else "local",
+        api_base=API_BASE,
+        office_com=com_ready, libreoffice=lo_ready,
+        implemented_backend="office_com" if com_ready else "none",
+        linux_ready=lo_ready,
+        backend=backend,
+        endpoints=[
+            "/api/health", "/api/capabilities", "/api/import", "/api/source", "/api/sync",
+            "/api/template", "/api/settings", "/api/welds", "/api/welds/assign",
+            "/api/welds/clear", "/api/codes", "/api/task/<tid>", "/api/generate",
+            "/api/gens", "/api/report-options", "/api/weld-record", "/api/reports",
+            "/api/sht-generate", "/api/history", "/api/download/<name>",
+        ],
+    )
+
+
+SOURCE_FILE = DATA_DIR / "source.json"
+
+
+def remember_source(path, upload=False):
+    """记住源文件路径，供手动同步使用（上传的临时文件不记）。"""
+    try:
+        if upload or not path:
+            return
+        info = {"path": str(path), "mtime": Path(path).stat().st_mtime,
+                "synced_at": dt.datetime.now().isoformat(timespec="seconds")}
+        SOURCE_FILE.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def source_info():
+    try:
+        if not SOURCE_FILE.exists():
+            return None
+        info = json.loads(SOURCE_FILE.read_text(encoding="utf-8"))
+        p = Path(info.get("path", ""))
+        info["exists"] = p.exists()
+        if p.exists():
+            info["changed"] = p.stat().st_mtime > info.get("mtime", 0) + 1
+        return info
+    except Exception:
+        return None
+
+
+def apply_import(path, keep_manual=False):
+    """读取工作簿并覆盖台账。keep_manual=True 时保留软件内已分配的编号与备注。"""
+    wb = load_workbook(path, data_only=True, keep_vba=False)
+    settings = read_settings(wb)
+    welds = read_welds(wb)
+    if keep_manual:
+        with db() as conn:
+            old = {r["src_row"]: dict(r) for r in conn.execute("SELECT * FROM welds")}
+        for w in welds:
+            o = old.get(w["src_row"])
+            if not o:
+                continue
+            for k in ("rt1", "rt2", "note"):
+                if o.get(k):
+                    w[k] = o[k]
+            try:
+                op = json.loads(o.get("payload") or "{}")
+                np = json.loads(w["payload"])
+                for k in ("c25", "c30", "c31", "c38"):
+                    if op.get(k) and not np.get(k):
+                        np[k] = op[k]
+                w["payload"] = json.dumps(np, ensure_ascii=False)
+            except Exception:
+                pass
+    with db() as conn:
+        for key, val in settings.items():
+            conn.execute("UPDATE settings SET value=? WHERE key=?", (val, key))
+        conn.execute("DELETE FROM welds")
+        conn.executemany("""INSERT INTO welds
+            (src_row,line,unit,weld_no,rt1,rt2,spec,mat,ratio,heat,
+             welder,welder2,method,note,detect_time,groove,level,payload)
+            VALUES(:src_row,:line,:unit,:weld_no,:rt1,:rt2,:spec,:mat,:ratio,:heat,
+                   :welder,:welder2,:method,:note,:detect_time,:groove,:level,:payload)""", welds)
+    return len(welds), sorted({w["rt1"] for w in welds if w["rt1"]} |
+                              {w["rt2"] for w in welds if w["rt2"]})
+
+
+@app.post("/api/import")
+def api_import():
+    f = request.files.get("file")
+    path = nz(request.form.get("path"))
+    tmp = None
+    if f and f.filename:
+        suffix = Path(f.filename).suffix or ".xlsm"
+        tmp = DATA_DIR / ("upload" + suffix)
+        f.save(tmp)
+        path = str(tmp)
+    if not path or not Path(path).exists():
+        return jsonify(ok=False, error="文件不存在，请选择有效的 xlsm/xlsx 文件"), 400
+    if IMPORT_ROOTS and not f:
+        try:
+            allowed = any(is_under(Path(path), root) for root in IMPORT_ROOTS)
+        except Exception:
+            allowed = False
+        if not allowed:
+            return jsonify(ok=False, error="文件路径不在服务器允许的导入目录内"), 400
+    try:
+        count, codes = apply_import(path)
+        remember_source(path, upload=bool(f and f.filename))
+        return jsonify(ok=True, weld_count=count, codes=codes)
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 400
+    finally:
+        if tmp and tmp.exists():
+            tmp.unlink()
+
+
+@app.get("/api/source")
+def api_source():
+    return jsonify(ok=True, source=source_info())
+
+
+@app.post("/api/sync")
+def api_sync():
+    info = source_info()
+    if not info or not info.get("exists"):
+        return jsonify(ok=False, error="尚未导入文件路径，请先用「文件路径」导入一次"), 400
+    if IMPORT_ROOTS and not any(is_under(Path(info["path"]), root) for root in IMPORT_ROOTS):
+        return jsonify(ok=False, error="源文件路径不在服务器允许的导入目录内"), 400
+    try:
+        count, codes = apply_import(info["path"])
+        remember_source(info["path"])
+        return jsonify(ok=True, weld_count=count, codes=codes)
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 400
+
+
+@app.get("/api/template")
+def api_template():
+    p = BASE / "assets" / "焊缝信息录入模板_精简.xlsx"
+    if not p.exists():
+        return "模板不存在", 404
+    return send_file(p, as_attachment=True, download_name="焊缝信息录入模板_精简.xlsx")
+
+
+@app.get("/api/settings")
+def api_settings_get():
+    return jsonify(ok=True, settings=get_settings_full())
+
+
+@app.post("/api/settings")
+def api_settings_post():
+    data = request.get_json(force=True)
+    allowed = set(SETTING_ROWS) | set(SHT_SETTINGS)
+    with db() as conn:
+        for key, val in data.items():
+            if key in allowed:
+                conn.execute("UPDATE settings SET value=? WHERE key=?", (cell_text(val), key))
+    return jsonify(ok=True)
+
+
+def _weld_stats(rows, code_field):
+    """按当前筛选结果计算质量统计卡片。检测结果在 payload 的 c26(一次)/c32(二次)。"""
+    total = len(rows)
+    delegated = 0
+    checked = pass_n = fail_n = 0
+    for r in rows:
+        if str(r.get(code_field) or "").strip():
+            delegated += 1
+        try:
+            p = json.loads(r.get("payload") or "{}")
+        except Exception:
+            p = {}
+        res = p.get("c32") if code_field == "rt2" else p.get("c26")
+        res = str(res or "").strip()
+        if not res:
+            continue
+        checked += 1
+        if "不合格" in res or "返修" in res:
+            fail_n += 1
+        elif "合格" in res or "OK" in res.upper():
+            pass_n += 1
+    return {
+        "total": total,
+        "delegated": delegated,
+        "checked": checked,
+        "pass": pass_n,
+        "fail": fail_n,
+        "rate": f"{pass_n / checked * 100:.1f}%" if checked else "—",
+    }
+
+
+@app.get("/api/welds")
+def api_welds():
+    typ = request.args.get("type", "一次")
+    code_field = "rt2" if "二" in typ else "rt1"
+    line = request.args.get("line", "").strip()
+    code = request.args.get("code", "").strip()
+    delegated = request.args.get("delegated", "")
+    sql = "SELECT * FROM welds WHERE 1=1"
+    args = []
+    if line:
+        sql += " AND line LIKE ?"
+        args.append(f"%{line}%")
+    if code:
+        sql += f" AND {code_field} LIKE ?"
+        args.append(f"%{code}%")
+    if delegated == "1":
+        sql += f" AND {code_field} <> ''"
+    elif delegated == "0":
+        sql += f" AND {code_field} = ''"
+    for col in ("welder", "spec", "mat", "ratio", "method"):
+        val = request.args.get(col, "").strip()
+        if val:
+            sql += f" AND {col} LIKE ?"
+            args.append(f"%{val}%")
+    sql += " ORDER BY src_row"
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(sql, args)]
+    return jsonify(ok=True, rows=rows, code_field=code_field, stats=_weld_stats(rows, code_field))
+
+
+@app.post("/api/welds/assign")
+def api_welds_assign():
+    data = request.get_json(force=True)
+    ids = data.get("ids") or []
+    code = cell_text(data.get("code"))
+    typ = data.get("type", "一次")
+    field = "rt2" if "二" in typ else "rt1"
+    if not ids:
+        return jsonify(ok=False, error="未选择焊口"), 400
+    with db() as conn:
+        conn.executemany(f"UPDATE welds SET {field}=? WHERE id=?", [(code, int(i)) for i in ids])
+    return jsonify(ok=True, updated=len(ids), field=field)
+
+
+@app.post("/api/welds/clear")
+def api_welds_clear():
+    data = request.get_json(force=True)
+    ids = data.get("ids") or []
+    typ = data.get("type", "一次")
+    field = "rt2" if "二" in typ else "rt1"
+    with db() as conn:
+        conn.executemany(f"UPDATE welds SET {field}='' WHERE id=?", [(int(i),) for i in ids])
+    return jsonify(ok=True, updated=len(ids))
+
+
+@app.post("/api/codes")
+def api_codes():
+    data = request.get_json(force=True) or {}
+    typ = data.get("type", "一次")
+    field = "rt2" if "二" in typ else "rt1"
+    with db() as conn:
+        codes = [r[0] for r in conn.execute(
+            f"SELECT DISTINCT {field} FROM welds WHERE {field} <> '' ORDER BY {field}")]
+    return jsonify(ok=True, codes=codes, code_field=field)
+
+
+# ------------------------------ 委托单生成 ------------------------------
+
+def fill_one(ws, code, code_field, settings, welds):
+    rows = [w for w in welds if w[code_field] == code]
+    n = len(rows)
+    if n == 0:
+        return 0
+    if n > ROWCAP:
+        return -1
+
+    spec_l, mat_l, lvl_l, rat_l, met_l = [], [], [], [], []
+    groove_txt = ""
+    heat_yes = serv_yes = False
+    for w in rows:
+        add_lst(spec_l, w["spec"])
+        add_lst(mat_l, w["mat"])
+        add_lst(lvl_l, w["level"])
+        add_lst(rat_l, pct_txt(w["ratio"]))
+        m = nz(w["method"])
+        if "GTAW" in m.upper() and "SMAW" in m.upper():
+            m = "SMAW+GTAW"
+        add_lst(met_l, m)
+        if not groove_txt:
+            groove_txt = nz(w["groove"])
+        if "Y" in nz(w["heat"]).upper():
+            heat_yes = True
+        if "在役" in nz(w["detect_time"]):
+            serv_yes = True
+
+    keep_rows = max(n, ROWMIN)
+    if keep_rows < ROWCAP:
+        delete_rows_keep_merges(ws, ROW0 + keep_rows, ROWLAST - (ROW0 + keep_rows) + 1)
+    f1 = ROW0 + keep_rows
+    f2 = f1 + 1
+
+    heat_txt = "热处理后" if heat_yes else (settings.get("heat") or "不需要热处理")
+    time_txt = "在役检验" if serv_yes else (settings.get("time") or "焊后24小时")
+    if not groove_txt:
+        groove_txt = "V"
+    if "型" not in groove_txt:
+        groove_txt += "型"
+    method_txt = lst(met_l, ",")
+    if "GTAW" in method_txt.upper() and "SMAW" in method_txt.upper():
+        method_txt = "SMAW+GTAW"
+
+    def setv(addr, val):
+        ws[addr] = val
+
+    setv("A3", nz(settings.get("prefix")) + code)
+    setv("D4", settings.get("project", ""))
+    setv("K4", settings.get("client", ""))
+    setv("D5", settings.get("pipe", ""))
+    setv("K5", settings.get("equip", ""))
+    setv("D6", settings.get("order", ""))
+    setv("D7", settings.get("std", ""))
+    setv("D8", lst(lvl_l, "、"))
+    setv("K6", lst(spec_l, "/"))
+    # Excel 会把单个 "100%" 字符串按单元格的百分比格式强制转成数字 1；openpyxl 不会。
+    # 这里手动模拟该行为，保证与 VBA 在同格式单元格上的写入结果一致。
+    if len(rat_l) == 1 and rat_l[0].endswith("%"):
+        try:
+            setv("K7", float(rat_l[0][:-1]) / 100)
+        except ValueError:
+            setv("K7", rat_l[0])
+    else:
+        setv("K7", lst(rat_l, "、"))
+    setv("K8", settings.get("tech", ""))
+    setv("D9", mark_opt(["现场", "曝光室", "厂房车间"], settings.get("site", "")))
+    setv("K9", mark_opt(["焊接后", "焊后24小时", "在役检验"], time_txt, tail="□其他："))
+    setv("E10", settings.get("part", ""))
+    setv("N10", lst(mat_l, "、"))
+    setv("E12", lst(spec_l, "、"))
+    setv("I12", mark_opt(["V型", "U型"], groove_txt, sep=" "))
+    setv("I13", mark_opt(["X型"], groove_txt, sep=" ", tail="□其他："))
+    setv("N12", mark_opt(["SMAW+GTAW", "GTAW", "SMAW"], method_txt, sep="  ", tail="□其他："))
+    setv("E14", mark_opt(["热处理前", "热处理后", "不需要热处理"], heat_txt, sep=" "))
+    setv("I14", mark_opt(["焊缝及热影响区", "母材"], settings.get("pos", ""), sep="", tail=" □其他："))
+
+    s = settings.get("surf", "")
+    if "√" in s or "□" in s:
+        i = s.find("|")
+        if i < 0:
+            i = s.find("\n")
+        if i > 0:
+            setv("N14", s[:i]); setv("N15", s[i + 1:])
+        else:
+            setv("N14", s); setv("N15", "")
+    elif "打磨" in s:
+        setv("N14", "√焊后外观检查合格"); setv("N15", "√打磨抛光")
+    else:
+        setv("N14", "√焊后外观检查合格"); setv("N15", "□打磨抛光")
+
+    dr = ROW0
+    for w in rows:
+        ws.cell(dr, 1).value = dr - ROW0 + 1
+        ws.cell(dr, 3).value = w["line"]
+        ws.cell(dr, 6).value = w["unit"]
+        ws.cell(dr, 7).value = num_or_txt(w["weld_no"])
+        ws.cell(dr, 8).value = w["welder"] or w["welder2"]
+        ws.cell(dr, 10).value = w["spec"]
+        ws.cell(dr, 13).value = w["mat"]
+        ws.cell(dr, 15).value = w["level"]
+        ws.cell(dr, 16).value = w["note"]
+        dr += 1
+
+    for i in range(ROW0 + ROWMIN, ROW0 + n):
+        ws.row_dimensions[i].height = 19
+
+    ws.cell(f1, 4).value = settings.get("contact", "")
+    ws.cell(f1, 10).value = num_or_txt(settings.get("phone", ""))
+    ws.cell(f2, 4).value = settings.get("owner", "")
+    ws.cell(f2, 10).value = date_txt(settings.get("date", ""))
+
+    # Excel/VBA 在写入时由模板单元格带的格式；openpyxl 复制合并单元格时会丢部分格式，显式补回。
+    for addr in ("K7", "L7", "M7", "N7", "O7", "P7"):
+        ws[addr].number_format = "0%"
+    for addr in ("H10", "H11", "H12", "G13", "H13", "H14", "G15", "H15"):
+        ws[addr].number_format = "@"
+
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_area = f"A1:P{f2 + 4}"
+    return n
+
+
+def export_pdf(xlsx_path: Path, pdf_path: Path):
+    """复用常驻 Excel 实例导出 PDF，避免每次启停进程导致的 6-13 秒延迟。"""
+    return features.export_pdf_fast(xlsx_path, pdf_path)
+
+
+# ------------------------------ 后台任务框架 ------------------------------
+
+def start_task(fn):
+    tid = uuid.uuid4().hex[:12]
+    with TASKS_LOCK:
+        TASKS[tid] = {"state": "running", "pct": 0, "msg": "准备中…",
+                      "result": None, "error": None}
+
+    def runner():
+        def prog(pct, msg=None):
+            kw = {"pct": int(pct)}
+            if msg:
+                kw["msg"] = msg
+            task_set(tid, **kw)
+        try:
+            result = fn(prog)
+            task_set(tid, state="done", pct=100, msg="完成", result=result)
+        except Exception as e:
+            task_set(tid, state="error", msg=str(e), error=str(e))
+
+    threading.Thread(target=runner, daemon=True).start()
+    return tid
+
+
+@app.get("/api/task/<tid>")
+def api_task(tid):
+    with TASKS_LOCK:
+        t = dict(TASKS.get(tid) or {})
+    if not t:
+        return jsonify(ok=False, error="任务不存在"), 404
+    return jsonify(ok=True, **t)
+
+
+# ------------------------------ RT 委托单生成 ------------------------------
+
+def do_generate(prog, codes, data):
+    settings = get_settings()
+    want_pdf = data.get("pdf", True) is not False
+    # 优先用生成区用户所选的委托类型；未传时回退到参数设置里的默认值
+    typ = data.get("type") or settings.get("type", "一次")
+    code_field = "rt2" if "二" in typ else "rt1"
+    codes = [nz(c) for c in codes if nz(c)]
+    if not codes:
+        with db() as conn:
+            codes = [r[0] for r in conn.execute(
+                f"SELECT DISTINCT {code_field} FROM welds WHERE {code_field}<>'' ORDER BY {code_field}")]
+    if not codes:
+        raise ValueError("没有可生成的委托单编号，请先在台账里分配编号")
+
+    prog(5, "读取焊口数据…")
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+
+    prog(15, "加载委托单模板…")
+    wb = load_workbook(TEMPLATE_PATH, keep_vba=False)
+    tpl = wb["委托单底稿"]
+    used = set()
+    made = []
+    skipped = []
+    for i, code in enumerate(codes):
+        sh = wb.copy_worksheet(tpl)
+        sh.title = safe_name(code, used)
+        sh.sheet_view.showGridLines = False
+        n = fill_one(sh, code, code_field, settings, welds)
+        if n < 0:
+            skipped.append(code)
+            wb.remove(sh)
+        elif n == 0:
+            wb.remove(sh)
+        else:
+            made.append({"code": code, "sheet": sh.title, "count": n})
+        prog(15 + 30 * (i + 1) / len(codes), f"填充委托单 {i+1}/{len(codes)}…")
+    if not made:
+        raise ValueError("没有生成任何委托单，请检查编号与数据")
+    for name in list(wb.sheetnames):
+        if name not in {m["sheet"] for m in made}:
+            wb.remove(wb[name])
+
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    xlsx_name = f"RT委托单_{stamp}.xlsx"
+    pdf_name = f"RT委托单_{stamp}.pdf"
+    xlsx_path = OUTPUT_DIR / xlsx_name
+    pdf_path = OUTPUT_DIR / pdf_name
+
+    prog(50, "保存 Excel…")
+    wb.save(xlsx_path)
+
+    pdf_error = None
+    if want_pdf:
+        prog(58, "导出 PDF…")
+        try:
+            features.export_pdf_fast(xlsx_path, pdf_path)
+        except Exception as e:
+            pdf_error = str(e)
+    pdf_ok = want_pdf and pdf_path.exists()
+
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO generations(created_at,codes,count,xlsx,pdf) VALUES(?,?,?,?,?)",
+            (dt.datetime.now().isoformat(timespec="seconds"),
+             json.dumps([m["code"] for m in made], ensure_ascii=False),
+             len(made), xlsx_name, pdf_name if pdf_ok else ""),
+        )
+    prog(96, "收尾…")
+    data_out = dict(ok=True, count=len(made), sheets=made, skipped=skipped,
+                    xlsx=xlsx_name, pdf=pdf_name if pdf_ok else "",
+                    pdf_error=pdf_error)
+    return data_out
+
+
+@app.post("/api/generate")
+def api_generate():
+    data = request.get_json(force=True) or {}
+    codes = data.get("codes") or []
+    if data.get("sync"):
+        try:
+            return jsonify(do_generate(lambda p, m=None: None, codes, data))
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)), 400
+    tid = start_task(lambda prog: do_generate(prog, codes, data))
+    return jsonify(ok=True, task=tid)
+
+
+# ------------------------------ 焊接记录 ------------------------------
+
+@app.get("/api/gens")
+def api_gens():
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+    gens = []
+    for w in welds:
+        g = features.gen_no(w)
+        if g and g not in gens:
+            gens.append(g)
+    return jsonify(ok=True, gens=gens)
+
+
+@app.get("/api/report-options")
+def api_report_options():
+    """统计报表下拉选项：管线号 / 管线号+等级 / 生成号。"""
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+    lines, line_grades, gens = [], [], []
+    for w in welds:
+        d = features.weld_cells(w)
+        line = features.s(d.get(4))
+        grade = features.s(d.get(5)) or line
+        gen = features.gen_no(w)
+        for v, arr in ((line, lines), (grade, line_grades), (gen, gens)):
+            if v and v not in arr:
+                arr.append(v)
+    return jsonify(ok=True, lines=lines, line_grades=line_grades, gens=gens)
+
+
+def do_weld_record(prog, lines, want_pdf=True):
+    """按管线号生成焊接记录，一条管线一个 sheet；lines 为空或含 __all__ 表示全部。"""
+    prog(5, "读取焊口数据…")
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+    # 确定选中的管线号（用于文件命名/历史）
+    all_lines = []
+    for w in welds:
+        ln = features.get_col(w, 4)
+        if ln and ln not in all_lines:
+            all_lines.append(ln)
+    if not lines or "__all__" in lines:
+        selected = all_lines
+        label = "全部管线"
+    else:
+        wanted = set(lines)
+        selected = [ln for ln in all_lines if ln in wanted]
+        for ln in lines:
+            if ln and ln not in selected and any(features.get_col(w, 4) == ln for w in welds):
+                selected.append(ln)
+        label = selected[0] if len(selected) == 1 else f"{len(selected)}条管线"
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    xlsx_name = f"焊接记录_{label}_{stamp}.xlsx"
+    pdf_name = f"焊接记录_{label}_{stamp}.pdf"
+    xlsx_path = OUTPUT_DIR / xlsx_name
+    pdf_path = OUTPUT_DIR / pdf_name
+    prog(15, "生成焊接记录…")
+    settings = get_settings()
+    info = features.build_weld_records(selected, welds, xlsx_path, settings=settings,
+                                       progress=lambda f: prog(15 + 35 * f))
+    pdf_error = None
+    if want_pdf:
+        prog(60, "导出 PDF…")
+        try:
+            features.export_pdf_fast(xlsx_path, pdf_path)
+        except Exception as e:
+            pdf_error = str(e)
+    pdf_ok = want_pdf and pdf_path.exists()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO generations(created_at,codes,count,xlsx,pdf) VALUES(?,?,?,?,?)",
+            (dt.datetime.now().isoformat(timespec="seconds"),
+             json.dumps(info["lines"], ensure_ascii=False), info["weld_count"],
+             xlsx_name, pdf_name if pdf_ok else ""),
+        )
+    return dict(ok=True, xlsx=xlsx_name, pdf=pdf_name if pdf_ok else "",
+                pdf_error=pdf_error, label=label, **info)
+
+
+@app.post("/api/weld-record")
+def api_weld_record():
+    data = request.get_json(force=True) or {}
+    lines = data.get("lines")
+    if lines is None:
+        single = nz(data.get("line") or data.get("gen"))
+        lines = [single] if single else []
+    lines = [nz(x) for x in lines if nz(x)]
+    if not lines:
+        return jsonify(ok=False, error="请选择管线号"), 400
+    want_pdf = data.get("pdf", True) is not False
+    tid = start_task(lambda prog: do_weld_record(prog, lines, want_pdf))
+    return jsonify(ok=True, task=tid)
+
+
+# ------------------------------ 统计报表 ------------------------------
+
+def do_reports(prog, picks, want_pdf=True):
+    prog(5, "读取焊口数据…")
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    xlsx_name = f"统计报表_{stamp}.xlsx"
+    pdf_name = f"统计报表_{stamp}.pdf"
+    xlsx_path = OUTPUT_DIR / xlsx_name
+    pdf_path = OUTPUT_DIR / pdf_name
+    prog(15, "计算统计指标…")
+    info = features.build_reports(welds, xlsx_path, picks=picks,
+                                  progress=lambda f: prog(15 + 40 * f))
+    pdf_error = None
+    if want_pdf:
+        prog(62, "导出 PDF…")
+        try:
+            features.export_pdf_fast(xlsx_path, pdf_path)
+        except Exception as e:
+            pdf_error = str(e)
+    pdf_ok = want_pdf and pdf_path.exists()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO generations(created_at,codes,count,xlsx,pdf) VALUES(?,?,?,?,?)",
+            (dt.datetime.now().isoformat(timespec="seconds"),
+             json.dumps(["统计报表"], ensure_ascii=False), info.get("sheets", 4),
+             xlsx_name, pdf_name if pdf_ok else ""),
+        )
+    return dict(ok=True, xlsx=xlsx_name, pdf=pdf_name if pdf_ok else "",
+                pdf_error=pdf_error, groups=info)
+
+
+@app.post("/api/reports")
+def api_reports():
+    data = request.get_json(force=True) or {}
+    picks = {
+        "detect": [nz(x) for x in (data.get("detect") or []) if nz(x)],
+        "socket": [nz(x) for x in (data.get("socket") or []) if nz(x)],
+        "package": [nz(x) for x in (data.get("package") or []) if nz(x)],
+        "daily": [nz(x) for x in (data.get("daily") or []) if nz(x)],
+    }
+    want_pdf = data.get("pdf", True) is not False
+    tid = start_task(lambda prog: do_reports(prog, picks, want_pdf))
+    return jsonify(ok=True, task=tid)
+
+
+# ------------------------------ SH/T 3503 标准表 ------------------------------
+
+def do_sht_generate(prog, data):
+    """后台生成 J412-1/2、J413-1/2 四张标准表（PDF + Word）。"""
+    prog(5, "读取焊口数据…")
+    lines = [nz(x) for x in (data.get("lines") or []) if nz(x)]
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+        settings = {k: v for k, v in conn.execute("SELECT key,value FROM settings")}
+    # 页面临时填写的表头字段，覆盖设置中的默认值
+    field_map = {
+        "unit": "pipe",          # 单位工程名称
+        "supervisor": "supervisor",  # 监理单位
+        "builder": "builder",        # 施工单位
+        "level": "level",            # 管道级别
+        "area": "area",              # 区号
+        "category": "category",      # 检测类别号
+    }
+    for src_key, cfg_key in field_map.items():
+        val = nz(data.get(src_key))
+        if val:
+            settings[cfg_key] = val
+    want_pdf = data.get("pdf", True) is not False
+    result = sht3503.generate(
+        welds, lines, settings, OUTPUT_DIR,
+        progress=lambda f: prog(10 + 85 * f, f"生成标准表 {int(f * 100)}%…"),
+        want_pdf=want_pdf)
+    if not result.get("ok"):
+        raise ValueError(result.get("error", "生成失败"))
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO generations(created_at,codes,count,xlsx,pdf) VALUES(?,?,?,?,?)",
+            (dt.datetime.now().isoformat(timespec="seconds"),
+             json.dumps([g["line"] for g in result["groups"]], ensure_ascii=False),
+             len(result["groups"]) * 8, "", ""),
+        )
+    return dict(ok=True, groups=result["groups"])
+
+
+@app.post("/api/sht-generate")
+def api_sht_generate():
+    """异步生成标准表，返回任务号；前端轮询进度，避免长请求被浏览器/代理断开。"""
+    data = request.get_json(force=True) or {}
+    lines = [nz(x) for x in (data.get("lines") or []) if nz(x)]
+    if not lines:
+        return jsonify(ok=False, error="请选择至少一个管线号"), 400
+    if data.get("sync"):
+        try:
+            return jsonify(do_sht_generate(lambda p, m=None: None, data))
+        except Exception as e:
+            return jsonify(ok=False, error=f"生成失败：{e}"), 500
+    tid = start_task(lambda prog: do_sht_generate(prog, data))
+    return jsonify(ok=True, task=tid)
+
+
+@app.get("/api/history")
+def api_history():
+    line = request.args.get("line", "").strip()
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM generations ORDER BY id DESC LIMIT 30")]
+        if line:
+            kept = []
+            for h in rows:
+                try:
+                    codes = json.loads(h.get("codes") or "[]")
+                except Exception:
+                    codes = [h.get("codes") or ""]
+                hit = False
+                for code in codes:
+                    code = str(code)
+                    if line in code:
+                        hit = True
+                        break
+                    # 委托编号 / 生成号 → 反查焊口所属管线
+                    if conn.execute(
+                        "SELECT 1 FROM welds WHERE (rt1=? OR rt2=? OR unit=?) AND line LIKE ? LIMIT 1",
+                        (code, code, code, f"%{line}%"),
+                    ).fetchone():
+                        hit = True
+                        break
+                if hit:
+                    kept.append(h)
+            rows = kept
+    return jsonify(ok=True, rows=rows)
+
+
+@app.get("/api/download/<path:name>")
+def api_download(name):
+    p = (OUTPUT_DIR / name).resolve()
+    if not str(p).startswith(str(OUTPUT_DIR.resolve())) or not p.exists():
+        return "文件不存在", 404
+    return send_file(p, as_attachment=True, download_name=name)
+
+
+init_db()
+
+if __name__ == "__main__":
+    # 本地默认 127.0.0.1；服务器部署设置 RT_TOOL_HOST=0.0.0.0 即可对外开放。
+    if not SERVER_MODE and HOST in {"127.0.0.1", "localhost"} and "--no-browser" not in sys.argv:
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
+    app.run(host=HOST, port=PORT, debug=False, use_reloader=False)

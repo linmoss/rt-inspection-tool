@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RT 探伤委托单生成工具</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--line:#dfe3e8;--text:#1f2329;--muted:#6b7280;--accent:#c62828;--accent2:#1565c0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+header{background:#1f2329;color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}
+header span{color:#b8bec7;font-size:12px}
+nav{display:flex;gap:4px;background:#fff;border-bottom:1px solid var(--line);padding:0 24px}
+nav button{border:0;background:none;padding:12px 18px;cursor:pointer;font-size:14px;color:var(--muted);border-bottom:2px solid transparent}
+nav button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.progress-wrap{margin:12px 0;display:none}
+.progress-bar{height:20px;background:#e8ebef;border-radius:10px;overflow:hidden;position:relative}
+.progress-fill{height:100%;width:0;background:linear-gradient(90deg,#c62828,#ef5350);transition:width .3s;border-radius:10px}
+.progress-txt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#333;font-weight:600}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+main{max-width:1180px;margin:20px auto;padding:0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.card h2{font-size:16px;margin:0 0 14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+label{color:var(--muted);min-width:88px}
+input[type=text],input[type=file],select{border:1px solid var(--line);border-radius:5px;padding:7px 9px;font:inherit;background:#fff}
+input[type=text]{min-width:220px}
+button.act{background:var(--accent);color:#fff;border:0;border-radius:5px;padding:8px 16px;cursor:pointer;font:inherit}
+button.act.blue{background:var(--accent2)}
+button.ghost{background:#fff;border:1px solid var(--line);border-radius:5px;padding:7px 12px;cursor:pointer;font:inherit}
+button:disabled{opacity:.5;cursor:not-allowed}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;white-space:nowrap}
+th{background:#f7f8fa;position:sticky;top:0}
+.scroll{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.tag{display:inline-block;background:#e8f1fb;color:#1565c0;border-radius:10px;padding:1px 8px;font-size:12px;margin:2px}
+.tag.empty{background:#f0f1f3;color:#888}
+.msg{padding:10px 12px;border-radius:5px;margin:10px 0;background:#eef7ee;color:#256029}
+.msg.err{background:#fdecec;color:#a11212}
+.hidden{display:none}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px}
+.grid2 label{min-width:110px}
+.grid2 input{width:100%}
+a{color:var(--accent2);text-decoration:none}
+</style>
+</head>
+<body>
+<header><h1>RT 探伤委托单生成工具</h1><span>{{ '服务器版' if server_mode else '本地版' }} · 接口已预留</span></header>
+<nav>
+  <button class="on" data-tab="import">导入数据</button>
+  <button data-tab="settings">参数设置</button>
+  <button data-tab="ledger">焊口台账</button>
+  <button data-tab="generate">RT委托单</button>
+  <button data-tab="weldrec">焊接记录</button>
+  <button data-tab="sht3503">3503标准表</button>
+  <button data-tab="history">历史记录</button>
+</nav>
+<main>
+<div id="progressBox" class="progress-wrap">
+  <div class="card" style="padding:14px 18px">
+    <div style="display:flex;justify-content:space-between;margin-bottom:8px"><b id="progressLabel">生成中</b><span id="progressPct" style="color:var(--muted)">0%</span></div>
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div><div class="progress-txt" id="progressMsg"><span class="spin"></span>准备中…</div></div>
+  </div>
+</div>
+<section id="tab-import" class="card">
+  <h2>导入焊接数据库</h2>
+  <div class="row"><label>选择文件</label><input type="file" id="file"></div>
+  <div class="row"><label>或文件路径</label><input type="text" id="path" placeholder="C:\...\焊接数据库.xlsm"><button class="act" id="btnImport">导入</button></div>
+  <div id="importMsg"></div>
+  <p style="color:var(--muted)">导入「焊缝信息」和「RT委托设置」，会覆盖当前台账与参数。</p>
+  <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
+    <div class="row"><label>录入模板</label><a href="{{ api_base }}/api/template" class="ghost" style="text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:5px">下载精简模板（32列）</a><span style="color:var(--muted);font-size:12px">按表头填写，可删掉不用的行；导入自动识别列</span></div>
+    <div class="row"><label>同步更新</label><button class="ghost" id="btnSync">从源文件重新读取</button><span id="sourceInfo" style="color:var(--muted);font-size:12px"></span></div>
+    <p style="color:var(--muted);font-size:12px">用「文件路径」导入后会记住源文件。以后在 Excel 里改好保存，点「从源文件重新读取」即可同步，不用重新选文件。表格内容为准。</p>
+  </div>
+</section>
+
+<section id="tab-settings" class="card hidden">
+  <h2>RT 委托设置</h2>
+  <div class="grid2" id="settingsForm"></div>
+  <div class="row" style="margin-top:16px"><button class="act" id="btnSaveSettings">保存参数</button></div>
+  <div id="settingsMsg"></div>
+</section>
+
+<section id="tab-ledger" class="card hidden">
+  <h2>焊口台账</h2>
+  <div class="row">
+    <label>委托类型</label><select id="ledgerType"><option>一次</option><option>二次</option></select>
+    <label>管线号</label><input type="text" id="fLine" placeholder="模糊匹配">
+    <label>委托编号</label><input type="text" id="fCode" placeholder="模糊匹配">
+    <label>是否已委托</label><select id="fDelegated"><option value="">全部</option><option value="1">已委托</option><option value="0">未委托</option></select>
+    <button class="ghost" id="btnLoadWelds">查询</button>
+  </div>
+  <div class="row">
+    <label>焊工号</label><input type="text" id="fWelder" placeholder="模糊匹配" style="min-width:110px">
+    <label>规格</label><input type="text" id="fSpec" placeholder="模糊匹配" style="min-width:110px">
+    <label>材质</label><input type="text" id="fMat" placeholder="模糊匹配" style="min-width:110px">
+    <label>检测比例</label><input type="text" id="fRatio" placeholder="模糊匹配" style="min-width:100px">
+    <label>方法</label><input type="text" id="fMethod" placeholder="如 RT" style="min-width:90px">
+  </div>
+  <div id="ledgerStats" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
+  <div class="row">
+    <label>批量设编号</label><input type="text" id="assignCode" placeholder="如 LHE-RT-003">
+    <button class="act" id="btnAssign">分配到选中焊口</button>
+    <button class="ghost" id="btnClearAssign">清除选中编号</button>
+    <span id="ledgerInfo" style="color:var(--muted)"></span>
+  </div>
+  <div class="scroll"><table><thead><tr>
+    <th style="width:34px"><input type="checkbox" id="chkAll"></th><th>行</th><th>管线号</th><th>单线号</th><th>焊口号</th><th>规格</th><th>材质</th><th>焊工</th><th>方法</th><th>一次编号</th><th>二次编号</th><th>合格级别</th><th>备注</th>
+  </tr></thead><tbody id="weldBody"></tbody></table></div>
+</section>
+
+<section id="tab-generate" class="card hidden">
+  <h2>生成委托单</h2>
+  <div class="row"><label>委托类型</label><select id="genType"><option>一次</option><option>二次</option></select><button class="ghost" id="btnLoadCodes">刷新编号</button></div>
+  <div id="codeList"></div>
+  <div class="row" style="margin-top:14px"><button class="act" id="btnGenerate">生成选中的委托单</button><label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="genPdf" checked> 同时导出 PDF<span style="color:var(--muted);font-size:12px">（只出 Excel 更快）</span></label></div>
+  <div id="genMsg"></div>
+</section>
+
+<section id="tab-weldrec" class="card hidden">
+  <h2>焊接记录</h2>
+  <p style="color:var(--muted)">按管线号生成焊接记录，<b>每条管线一个 sheet</b>（首页 11 条/页、续表 15 条/页，铺满页边距）。可多选管线一次批量生成。</p>
+  <div class="report-pick" style="border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <b style="min-width:130px">管线号</b>
+      <span style="color:var(--muted);font-size:12px">从台账选择或手输，多个用逗号分隔；不选则生成全部</span>
+    </div>
+    <div class="row" style="margin:0">
+      <select id="weldLineSel" multiple size="5" style="min-width:260px;height:auto"><option disabled>加载中…</option></select>
+      <input type="text" id="weldLineTxt" placeholder="或输入管线号">
+      <button class="ghost" id="btnAddWeldLine">加入</button>
+      <button class="ghost" id="btnLoadGens">刷新管线</button>
+      <div id="weldPickedTags" style="flex:1;min-height:32px"></div>
+    </div>
+    <div style="margin-top:8px"><label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="weldAll"> 全部管线（每个管线一个 sheet）</label></div>
+  </div>
+  <div class="row" style="margin-top:14px"><button class="act" id="btnWeldRec">生成焊接记录</button><label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="weldRecPdf" checked> 同时导出 PDF<span style="color:var(--muted);font-size:12px">（只出 Excel 更快）</span></label></div>
+  <div id="weldRecMsg"></div>
+</section>
+
+<section id="tab-sht3503" class="card hidden">
+  <h2>SH/T 3503 标准表</h2>
+  <p style="color:var(--muted)">按管线号生成四张标准交工表：<b>J412-1/2 管道无损检测结果汇总表</b>、<b>J413-1/2 管道无损检测数量统计表</b>。每条管线各出一套，PDF + Word 同时生成，纯代码秒级。</p>
+  <div class="report-pick" data-key="lines" style="border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <b style="min-width:130px">管线号</b>
+      <span style="color:var(--muted);font-size:12px">从台账选择或手输，多个用逗号分隔</span>
+    </div>
+    <div class="row" style="margin:0">
+      <select id="shtLineSel" multiple size="5" style="min-width:260px;height:auto"><option disabled>加载中…</option></select>
+      <input type="text" id="shtLineTxt" placeholder="或手输管线号">
+      <button type="button" class="ghost" id="btnShtAdd">加入</button>
+      <div id="shtPickedTags" style="flex:1;min-height:32px"></div>
+    </div>
+  </div>
+  <div style="border:1px solid var(--line);border-radius:6px;padding:12px;margin-top:10px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <b>表头信息</b>
+      <span style="color:var(--muted);font-size:12px">填写后自动写入表格对应栏位，可留空</span>
+    </div>
+    <div class="row" style="margin:0 0 8px;align-items:center">
+      <label style="min-width:110px">单位工程名称</label>
+      <input type="text" id="shtUnit" placeholder="留空则用设置默认值" style="flex:1;min-width:200px">
+      <label style="min-width:80px">监理单位</label>
+      <input type="text" id="shtSupervisor" placeholder="监理单位" style="flex:1;min-width:160px">
+    </div>
+    <div class="row" style="margin:0 0 8px;align-items:center">
+      <label style="min-width:110px">施工单位</label>
+      <input type="text" id="shtBuilder" placeholder="施工单位" style="flex:1;min-width:200px">
+      <label style="min-width:80px">管道级别</label>
+      <input type="text" id="shtLevel" placeholder="管道级别" style="flex:1;min-width:160px">
+    </div>
+    <div class="row" style="margin:0;align-items:center">
+      <label style="min-width:110px">区号</label>
+      <input type="text" id="shtArea" placeholder="区号" style="flex:1;min-width:200px">
+      <label style="min-width:80px">检测类别号</label>
+      <input type="text" id="shtCategory" placeholder="检测类别号" style="flex:1;min-width:160px">
+    </div>
+  </div>
+  <div class="row" style="margin-top:16px"><button class="act" id="btnSht">生成四张标准表</button><button class="ghost" id="btnShtClear">清空</button><label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="shtPdf" checked> 同时导出 PDF<span style="color:var(--muted);font-size:12px">（只出 Word 更快）</span></label></div>
+  <div id="shtMsg"></div>
+</section>
+
+<section id="tab-history" class="card hidden">
+  <h2>历史记录</h2>
+  <div class="row"><label>管线号</label><input type="text" id="hLine" placeholder="按管线反查历史" style="min-width:220px"><button class="ghost" id="btnLoadHistory">刷新</button></div>
+  <table><thead><tr><th>时间</th><th>委托单编号</th><th>张数</th><th>Excel</th><th>PDF</th></tr></thead><tbody id="historyBody"></tbody></table>
+</section>
+</main>
+
+<script>
+// 服务器部署预留：后端注入 RT_TOOL_API_BASE 后，所有 /api 请求自动适配反向代理前缀。
+window.RT_API_BASE = {{ api_base|tojson }};
+window.RT_SERVER_MODE = {{ 'true' if server_mode else 'false' }};
+const _rtFetch = window.fetch;
+window.fetch = function(url, opts){
+  if (typeof url === 'string' && url.startsWith('/api/') && window.RT_API_BASE) url = window.RT_API_BASE + url;
+  return _rtFetch(url, opts);
+};
+function apiUrl(path){ return (window.RT_API_BASE || '') + path; }
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+function msg(el,text,err){el.innerHTML=`<div class="msg ${err?'err':''}">${text}</div>`}
+$$('nav button').forEach(b=>b.onclick=()=>{
+  $$('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  $$('main section').forEach(s=>s.classList.add('hidden'));
+  $('#tab-'+b.dataset.tab).classList.remove('hidden');
+  if(b.dataset.tab==='settings') loadSettings();
+  if(b.dataset.tab==='ledger') loadWelds();
+  if(b.dataset.tab==='generate') loadCodes();
+  if(b.dataset.tab==='weldrec') loadGens();
+  if(b.dataset.tab==='sht3503') loadShtOptions();
+  if(b.dataset.tab==='history') loadHistory();
+});
+
+// ---------- 通用进度轮询 ----------
+function showProgress(label){$('#progressLabel').textContent=label;$('#progressBox').style.display='block';setProgress(0,'准备中…')}
+function setProgress(pct,msg){$('#progressFill').style.width=pct+'%';$('#progressPct').textContent=pct+'%';if(msg)$('#progressMsg').innerHTML='<span class="spin"></span>'+msg}
+function hideProgress(){$('#progressBox').style.display='none'}
+async function pollTask(tid,label){
+  showProgress(label);
+  return new Promise((resolve,reject)=>{
+    const timer=setInterval(async()=>{
+      let r;try{r=await fetch('/api/task/'+tid).then(x=>x.json())}catch(e){clearInterval(timer);hideProgress();return reject(e)}
+      if(r.ok){setProgress(r.pct||0,r.msg||'处理中…')}
+      if(r.state==='done'){clearInterval(timer);setProgress(100,'完成');setTimeout(hideProgress,600);resolve(r.result)}
+      else if(r.state==='error'){clearInterval(timer);hideProgress();reject(new Error(r.error||'生成失败'))}
+    },350);
+  });
+}
+function resultLinks(r){
+  let s=`已生成。`;
+  if(r.sheets&&r.sheets.length&&r.sheets[0].line!==undefined){
+    // 焊接记录：每条管线一个 sheet
+    s=`已生成 ${r.sheets.length} 个 sheet，共 ${r.weld_count} 个焊口、${r.pages} 页。`;
+    s+=r.sheets.map(x=>`<br>${x.line}：${x.weld_count} 个焊口 / ${x.pages} 页`).join('');
+  } else if(r.sheets){
+    s=`已生成 ${r.count} 张。`+r.sheets.map(x=>`<br>${x.code}：${x.count} 个焊口`).join('');
+  }
+  if(r.groups) s+='<br>'+Object.entries(r.groups).map(([k,v])=>`${k}：${v}`).join('、');
+  if(r.weld_count!==undefined&&!(r.sheets&&r.sheets.length&&r.sheets[0].line!==undefined)) s+=`<br>${r.gen||''}：${r.weld_count} 个焊口，${r.pages} 页`;
+  s+=`<br><a href="${apiUrl('/api/download/'+r.xlsx)}">下载 Excel</a>`;
+  if(r.pdf) s+=` ｜ <a href="${apiUrl('/api/download/'+r.pdf)}">下载 PDF</a>`;
+  if(r.pdf_error) s+=`<br><span style="color:#a11212">PDF 导出失败：${r.pdf_error}</span>`;
+  return s;
+}
+
+async function loadSource(){
+  const r=await fetch('/api/source').then(x=>x.json());
+  const s=r.source;
+  if(s&&s.exists){
+    $('#path').value=s.path;
+    $('#sourceInfo').innerHTML=`源文件：${s.path.split(/[\\/]/).pop()} ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
+  }else{
+    $('#sourceInfo').textContent=s&&!s.exists?'源文件已不存在，请重新选择文件':'尚未记住源文件，用「文件路径」导入一次即可启用同步';
+  }
+}
+$('#btnImport').onclick=async()=>{
+  const fd=new FormData();
+  const f=$('#file').files[0];
+  if(f) fd.append('file',f); else fd.append('path',$('#path').value.trim());
+  msg($('#importMsg'),'导入中…');
+  const r=await fetch('/api/import',{method:'POST',body:fd}).then(x=>x.json());
+  if(r.ok){msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
+  else msg($('#importMsg'),'导入失败：'+r.error,true);
+};
+$('#btnSync').onclick=async()=>{
+  msg($('#importMsg'),'正在从源文件同步…');
+  const r=await fetch('/api/sync',{method:'POST'}).then(x=>x.json());
+  if(r.ok){msg($('#importMsg'),`同步完成：${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
+  else msg($('#importMsg'),'同步失败：'+r.error,true);
+};
+
+async function loadSettings(){
+  const r=await fetch('/api/settings').then(x=>x.json());
+  $('#settingsForm').innerHTML=r.settings.map(s=>
+    `<div><label>${s.label||s.key}</label><input type="text" data-key="${s.key}" value="${(s.value||'').replace(/"/g,'&quot;')}"></div>`).join('');
+}
+$('#btnSaveSettings').onclick=async()=>{
+  const data={}; $$('#settingsForm input').forEach(i=>data[i.dataset.key]=i.value);
+  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(x=>x.json());
+  msg($('#settingsMsg'),r.ok?'参数已保存':'保存失败',!r.ok);
+};
+
+async function loadWelds(){
+  const t=$('#ledgerType').value;
+  const q=new URLSearchParams({type:t,line:$('#fLine').value.trim(),code:$('#fCode').value.trim(),delegated:$('#fDelegated').value,
+    welder:$('#fWelder').value.trim(),spec:$('#fSpec').value.trim(),mat:$('#fMat').value.trim(),ratio:$('#fRatio').value.trim(),method:$('#fMethod').value.trim()});
+  const r=await fetch('/api/welds?'+q).then(x=>x.json());
+  $('#weldBody').innerHTML=r.rows.map(w=>`<tr>
+    <td><input type="checkbox" class="pick" value="${w.id}"></td><td>${w.src_row}</td><td>${w.line}</td><td>${w.unit}</td>
+    <td>${w.weld_no}</td><td>${w.spec}</td><td>${w.mat}</td><td>${w.welder}</td><td>${w.method}</td>
+    <td>${w.rt1?`<span class="tag">${w.rt1}</span>`:'<span class="tag empty">—</span>'}</td>
+    <td>${w.rt2?`<span class="tag">${w.rt2}</span>`:'<span class="tag empty">—</span>'}</td>
+    <td>${w.level}</td><td>${w.note}</td></tr>`).join('');
+  const s=r.stats||{};
+  $('#ledgerStats').innerHTML=[['总焊口',s.total],['已委托',s.delegated],['已检',s.checked],['合格',s.pass],['不合格',s.fail],['一次合格率',s.rate]]
+    .map(([k,v])=>`<span style="border:1px solid var(--line);border-radius:6px;padding:6px 12px;background:var(--card)"><span style="color:var(--muted)">${k}</span> <b style="color:var(--accent2)">${v===undefined||v===null?'—':v}</b></span>`).join('');
+  $('#ledgerInfo').textContent=`共 ${r.rows.length} 条`;
+  $('#chkAll').checked=false;
+}
+$('#btnLoadWelds').onclick=loadWelds;
+$('#ledgerType').onchange=loadWelds;
+$('#chkAll').onchange=e=>$$('.pick').forEach(c=>c.checked=e.target.checked);
+function picked(){return $$('.pick:checked').map(c=>c.value)}
+$('#btnAssign').onclick=async()=>{
+  const r=await fetch('/api/welds/assign',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ids:picked(),code:$('#assignCode').value.trim(),type:$('#ledgerType').value})}).then(x=>x.json());
+  if(r.ok){msg($('#genMsg'),'');loadWelds()} else alert(r.error);
+};
+$('#btnClearAssign').onclick=async()=>{
+  await fetch('/api/welds/clear',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ids:picked(),type:$('#ledgerType').value})});
+  loadWelds();
+};
+
+async function loadCodes(){
+  const sel=$('#genType');
+  // 首次进入时按参数设置里的委托类型给个默认值；用户手动切换后记住用户的选择
+  if(!sel.dataset.touched){
+    try{
+      const st=await fetch('/api/settings').then(x=>x.json());
+      const t=(st.settings.find(s=>s.key==='type')||{}).value||'一次';
+      sel.value=t.includes('二')?'二次':'一次';
+    }catch(e){}
+  }
+  const type=sel.value||'一次';
+  const r=await fetch('/api/codes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type})}).then(x=>x.json());
+  $('#codeList').innerHTML=r.codes.length?r.codes.map(c=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:4px 14px 4px 0"><input type="checkbox" class="codepick" value="${c}" checked>${c}</label>`).join(''):'<span style="color:var(--muted)">暂无编号，请先在台账里分配。</span>';
+}
+$('#btnLoadCodes').onclick=loadCodes;
+$('#genType').onchange=e=>{e.target.dataset.touched='1';loadCodes();};
+$('#btnGenerate').onclick=async()=>{
+  const codes=$$('.codepick:checked').map(c=>c.value);
+  if(!codes.length){alert('请至少选择一个编号');return}
+  msg($('#genMsg'),'');
+  try{
+    const r0=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codes,type:$('#genType').value,pdf:$('#genPdf').checked})}).then(x=>x.json());
+    if(!r0.ok) throw new Error(r0.error);
+    const r=await pollTask(r0.task,'RT委托单生成');
+    let s=resultLinks(r);
+    if(r.skipped&&r.skipped.length) s+=`<br>超出一页容量已跳过：${r.skipped.join('、')}`;
+    msg($('#genMsg'),s);loadHistory();
+  }catch(e){msg($('#genMsg'),'生成失败：'+e.message,true)}
+};
+
+async function loadHistory(){
+  const q=new URLSearchParams({line:$('#hLine').value.trim()});
+  const r=await fetch('/api/history?'+q).then(x=>x.json());
+  $('#historyBody').innerHTML=r.rows.length?r.rows.map(h=>`<tr><td>${h.created_at}</td><td>${h.codes}</td><td>${h.count}</td>
+    <td>${h.xlsx?`<a href="${apiUrl('/api/download/'+h.xlsx)}">${h.xlsx}</a>`:''}</td>
+    <td>${h.pdf?`<a href="${apiUrl('/api/download/'+h.pdf)}">${h.pdf}</a>`:''}</td></tr>`).join(''):'<tr><td colspan="5" style="color:var(--muted)">没有匹配的历史记录</td></tr>';
+}
+$('#btnLoadHistory').onclick=loadHistory;
+
+// ---------- 焊接记录（按管线号，每条一个 sheet） ----------
+function syncWeldSel(){
+  const picked=[...$('#weldPickedTags').children].map(x=>x.dataset.v);
+  [...$('#weldLineSel').options].forEach(o=>o.selected=picked.includes(o.value));
+}
+function addWeldLines(vals){
+  const exist=new Set([...$('#weldPickedTags').children].map(x=>x.dataset.v));
+  vals.forEach(v=>{
+    if(v&&!exist.has(v)){
+      const sp=document.createElement('span');sp.className='tag';sp.dataset.v=v;
+      sp.textContent=v+' ✕';sp.style.cssText='cursor:pointer;margin:2px';sp.title='点击移除';
+      sp.onclick=()=>{sp.remove();syncWeldSel()};
+      $('#weldPickedTags').appendChild(sp);
+    }
+  });
+}
+async function loadGens(){
+  const r=await fetch(apiUrl('/api/report-options')).then(x=>x.json());
+  const lines=r.lines||[];
+  $('#weldLineSel').innerHTML=lines.length?lines.map(g=>`<option value="${g}">${g}</option>`).join(''):'<option value="" disabled>暂无管线</option>';
+  syncWeldSel();
+}
+$('#btnLoadGens').onclick=loadGens;
+$('#btnAddWeldLine').onclick=()=>{
+  const sel=[...$('#weldLineSel').options].filter(o=>o.selected).map(o=>o.value);
+  const txt=$('#weldLineTxt').value.split(/[,，\s]+/).map(x=>x.trim()).filter(Boolean);
+  addWeldLines([...sel,...txt]);
+  $('#weldLineTxt').value='';
+};
+$('#weldLineSel').onchange=syncWeldSel;
+$('#weldAll').onchange=e=>{
+  const box=$('#weldPickedTags').parentElement.parentElement;
+  $('#weldLineSel').disabled=e.target.checked;
+  $('#btnAddWeldLine').disabled=e.target.checked;
+  $('#weldLineTxt').disabled=e.target.checked;
+};
+$('#btnWeldRec').onclick=async()=>{
+  const all=$('#weldAll').checked;
+  const lines=all?['__all__']:[...$('#weldPickedTags').children].map(x=>x.dataset.v);
+  if(!all&&!lines.length){alert('请选择管线号，或勾选“全部管线”');return}
+  msg($('#weldRecMsg'),'');
+  try{
+    const r0=await fetch(apiUrl('/api/weld-record'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines,pdf:$('#weldRecPdf').checked})}).then(x=>x.json());
+    if(!r0.ok) throw new Error(r0.error);
+    const r=await pollTask(r0.task,'焊接记录生成');
+    msg($('#weldRecMsg'),resultLinks(r));loadHistory();
+  }catch(e){msg($('#weldRecMsg'),'生成失败：'+e.message,true)}
+};
+// ---------- SH/T 3503 标准表 ----------
+let shtOpts={lines:[]};
+function renderShtTags(){
+  const picked=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
+  $('#shtPickedTags').innerHTML=picked.map(v=>`<span class="tag" data-v="${v}" style="cursor:pointer;margin:2px" title="点击移除">${v} ✕</span>`).join('');
+  [...$('#shtPickedTags').children].forEach(t=>t.onclick=()=>{t.remove();syncShtSel()});
+}
+function syncShtSel(){
+  const picked=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
+  [...$('#shtLineSel').options].forEach(o=>o.selected=picked.includes(o.value));
+}
+function addShtLines(vals){
+  const exist=new Set([...$('#shtPickedTags').children].map(x=>x.dataset.v));
+  vals.forEach(v=>{
+    if(v&&!exist.has(v)){
+      const sp=document.createElement('span');sp.className='tag';sp.dataset.v=v;
+      sp.textContent=v+' ✕';sp.style.cssText='cursor:pointer;margin:2px';sp.title='点击移除';
+      sp.onclick=()=>{sp.remove();syncShtSel()};
+      $('#shtPickedTags').appendChild(sp);
+    }
+  });
+  syncShtSel();
+}
+async function loadShtOptions(){
+  shtOpts=await fetch('/api/report-options').then(x=>x.json());
+  $('#shtLineSel').innerHTML=(shtOpts.lines||[]).map(o=>`<option value="${o}">${o}</option>`).join('')||'<option disabled>暂无数据，请先导入</option>';
+}
+$('#btnShtAdd').onclick=()=>{
+  const vals=[...$('#shtLineSel').selectedOptions].map(o=>o.value);
+  $('#shtLineTxt').value.split(/[,，\s]+/).forEach(v=>vals.push(v.trim()));
+  addShtLines(vals);
+  $('#shtLineTxt').value='';
+};
+$('#shtLineSel').onchange=()=>{
+  addShtLines([...$('#shtLineSel').selectedOptions].map(o=>o.value));
+};
+$('#btnShtClear').onclick=()=>{$('#shtPickedTags').innerHTML='';syncShtSel()};
+$('#btnSht').onclick=async()=>{
+  msg($('#shtMsg'),'');
+  const lines=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
+  if(!lines.length){msg($('#shtMsg'),'请先选择或输入管线号',true);return}
+  const t0=performance.now();
+  try{
+    const payload={lines,
+      unit:$('#shtUnit').value.trim(),
+      supervisor:$('#shtSupervisor').value.trim(),
+      builder:$('#shtBuilder').value.trim(),
+      level:$('#shtLevel').value.trim(),
+      area:$('#shtArea').value.trim(),
+      category:$('#shtCategory').value.trim(),
+      pdf:$('#shtPdf').checked};
+    const r0=await fetch('/api/sht-generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(x=>x.json());
+    if(!r0.ok) throw new Error(r0.error);
+    const r=await pollTask(r0.task,'SH/T 3503 标准表生成');
+    const secs=((performance.now()-t0)/1000).toFixed(1);
+    let s=`<b style="color:var(--accent)">✅ 生成完成，用时 ${secs} 秒</b><br>`;
+    const label={'J412-1':'检测结果汇总表','J412-2':'检测结果汇总表（续）','J413-1':'检测数量统计表','J413-2':'检测数量统计表（续）'};
+    r.groups.forEach(g=>{
+      s+=`<div style="border:1px solid var(--line);border-radius:6px;padding:10px;margin:10px 0">
+        <b>${g.line}</b> · ${g.count} 道焊口<br>`;
+      ['J412-1','J412-2','J413-1','J413-2'].forEach(k=>{
+        const f=g.files[k], d=g.files[k+'-doc'];
+        const links=[];
+        if(d) links.push(`<a href="${apiUrl('/api/download/'+d)}">Word</a>`);
+        if(f) links.push(`<a href="${apiUrl('/api/download/'+f)}">PDF</a>`);
+        s+=`${label[k]}：${links.join(' ｜ ')}<br>`;
+      });
+      s+=`</div>`;
+    });
+    msg($('#shtMsg'),s);loadHistory();
+  }catch(e){msg($('#shtMsg'),'生成失败：'+e.message,true)}
+};
+
+async function loadShtDefaults(){
+  const r=await fetch('/api/settings').then(x=>x.json());
+  const m={}; (r.settings||[]).forEach(s=>m[s.key]=s.value||'');
+  const map={shtUnit:'pipe',shtSupervisor:'supervisor',shtBuilder:'builder',
+    shtLevel:'level',shtArea:'area',shtCategory:'category'};
+  for(const id in map){const el=$('#'+id); if(el && !el.value && m[map[id]]) el.value=m[map[id]];}
+}
+loadSettings();loadHistory();loadShtDefaults();loadSource();
+</script>
+</body>
+</html>

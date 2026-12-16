@@ -1,0 +1,31 @@
+# 运行时数据（含真实工程信息，切勿提交）
+data/
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 备份与临时文件
+*.bak
+*.tmp
+*.building-*.xlsx
+_bak/
+_work/
+_analysis/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+~$*
+
+# Office 锁文件
+~$*.doc
+~$*.docx
+~$*.xls
+~$*.xlsx
