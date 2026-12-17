@@ -13,6 +13,7 @@
 - **焊接记录**：按管线号生成，每条管线一个 sheet，可多选批量生成；支持「全部管线」一次生成。
 - **3503标准表**：按管线号生成 J412-1/2、J413-1/2 四张 SH/T 3503 交工表（docx），可选 PDF。
 - **统计报表**：按管线号生成检测统计。
+- **焊工资质查询**：依据 TSG Z6002-2026 判定焊工资质适用范围。支持两种模式——由资质代号正查可覆盖范围，以及由焊口参数反查资质是否覆盖；反查模式可直接从焊口台账载入焊工、规格、母材类别与焊接位置，自动带入校验。
 - **历史记录**：按管线号反查历史生成结果并下载。
 
 生成过程带进度条；Excel 与 PDF 分开选择，只出 Excel/Word 时速度更快。
@@ -28,6 +29,14 @@ pip install -r requirements.txt
 
 ## 启动
 
+### 方式一：免安装 exe（推荐）
+
+已随本仓库提供打包好的 **RT探伤委托单生成工具.exe**，由发布流程在每次代码变更时自动重新打包，与源码保持同步。下载后单独放到一个文件夹运行即可。
+
+双击 exe 即可。首次启动需 10~15 秒解压内置模板。程序会在 exe 所在目录自动创建 `data/`（SQLite 数据库）和 `output/`（结果文件），重启不丢。
+
+### 方式二：源码运行
+
 双击 `启动工具.bat`，或命令行：
 
 ```bash
@@ -42,29 +51,18 @@ python app.py
 "C:\path\to\python.exe" app.py
 ```
 
-### 打包成免安装 exe（Windows）
-
-代码已支持打包为单文件、无黑窗口的 exe：内置资源（模板、页面）随 exe 一起打包，
-用户数据（`data/`、`output/`）自动写在 exe 所在目录，重启不丢。构建方式：
-
-```bash
-pip install pyinstaller
-pyinstaller build.spec --noconfirm --clean
-```
-
-生成的 exe 在 `dist/RT探伤委托单生成工具.exe`。首次启动需 10~15 秒解压模板。
-把 exe 单独放到一个文件夹使用即可，它会在旁边自动创建 `data/` 和 `output/`。
-
 ## 目录结构
 
 ```
-app.py                 主程序、路由与数据库
-features.py            委托单 / 焊接记录 / 统计报表生成
-sht3503.py             SH/T 3503 J412/J413 标准表生成
-templates/index.html   前端页面
-assets/                运行所需模板（已脱敏）
-data/                  运行时生成（SQLite 数据库等），不入库
-output/                运行时生成（结果文件），不入库
+app.py                      主程序、路由与数据库
+features.py                 委托单 / 焊接记录 / 统计报表生成
+sht3503.py                  SH/T 3503 J412/J413 标准表生成
+templates/index.html        前端主页面
+`templates/welder_qual.html`（焊工资质查询）
+assets/                     运行所需模板（已脱敏）
+data/                       运行时生成（SQLite 数据库等），不入库
+output/                     运行时生成（结果文件），不入库
+dist/RT探伤委托单生成工具.exe   免安装可执行程序
 ```
 
 ## 服务器部署
@@ -86,6 +84,36 @@ output/                运行时生成（结果文件），不入库
 健康检查 `/api/health`，能力接口 `/api/capabilities`。
 
 **Linux 部署说明**：Excel/Word COM 相关模块为 Windows 专用，需替换 `export_pdf_fast` 等 COM 调用为 LibreOffice headless 或服务端渲染方案；其余代码（Flask + SQLite + openpyxl + docx 模板填充）可直接使用。
+
+## API 端点
+
+由源码路由自动生成（2026-12-17 同步）：
+
+| 方法 | 路径 |
+| --- | --- |
+| `GET` | `/welder-qual` |
+| `GET` | `/api/weld-qual-data` |
+| `GET` | `/api/health` |
+| `GET` | `/api/capabilities` |
+| `POST` | `/api/import` |
+| `GET` | `/api/source` |
+| `POST` | `/api/sync` |
+| `GET` | `/api/template` |
+| `GET` | `/api/settings` |
+| `POST` | `/api/settings` |
+| `GET` | `/api/welds` |
+| `POST` | `/api/welds/assign` |
+| `POST` | `/api/welds/clear` |
+| `POST` | `/api/codes` |
+| `GET` | `/api/task/<tid>` |
+| `POST` | `/api/generate` |
+| `GET` | `/api/gens` |
+| `GET` | `/api/report-options` |
+| `POST` | `/api/weld-record` |
+| `POST` | `/api/reports` |
+| `POST` | `/api/sht-generate` |
+| `GET` | `/api/history` |
+| `GET` | `/api/download/<path:name>` |
 
 ## 模板说明
 
