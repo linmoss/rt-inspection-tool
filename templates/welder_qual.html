@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>焊工资质适用范围查询工具 · TSG Z6002-2026</title>
+<style>
+  :root{
+    --bg:#f4f6fa; --card:#ffffff; --ink:#1e293b; --sub:#64748b;
+    --line:#dbe3ee; --brand:#1d4ed8; --brand-soft:#eff4ff;
+    --ok:#15803d; --ok-bg:#ecfdf3; --no:#b91c1c; --no-bg:#fef2f2;
+    --warn:#b45309; --warn-bg:#fffbeb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"Microsoft YaHei","Segoe UI",Arial,sans-serif;font-size:14px;line-height:1.6}
+  .wrap{max-width:1400px;margin:0 auto;padding:24px 20px 60px}
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px}
+  h1{margin:0;font-size:23px;font-weight:700;letter-spacing:.3px}
+  h1 span{color:var(--brand)}
+  .sub{color:var(--sub);font-size:12.5px;margin-top:4px}
+  .badge{background:#e2e8f0;color:#475569;border-radius:20px;padding:5px 12px;font-size:12px;white-space:nowrap}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+        box-shadow:0 1px 3px rgba(15,23,42,.05);margin-bottom:18px;overflow:hidden}
+  .card-h{padding:14px 18px;border-bottom:1px solid var(--line);font-weight:700;font-size:15px;
+          display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .card-b{padding:18px}
+  .tabs{display:flex;gap:6px;background:#e8edf5;padding:4px;border-radius:9px;margin-bottom:18px;width:fit-content}
+  .tab{border:0;background:transparent;padding:8px 20px;border-radius:7px;cursor:pointer;
+       font-size:14px;font-weight:600;color:var(--sub)}
+  .tab.on{background:#fff;color:var(--brand);box-shadow:0 1px 3px rgba(15,23,42,.1)}
+  textarea,input,select{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;
+       font-family:Consolas,"Courier New",monospace;font-size:13.5px;color:var(--ink);background:#fff;outline:none}
+  textarea:focus,input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(29,78,216,.1)}
+  textarea{min-height:130px;resize:vertical;line-height:1.8}
+  label{display:block;font-weight:600;font-size:13px;margin-bottom:7px;color:#334155}
+  .hint{font-size:12px;color:var(--sub);margin-top:6px}
+  .row{display:grid;gap:14px}
+  .row.cols-3{grid-template-columns:repeat(3,1fr)}
+  .row.cols-2{grid-template-columns:repeat(2,1fr)}
+  .btn{border:0;border-radius:8px;padding:10px 20px;font-size:14px;font-weight:600;cursor:pointer;
+       background:var(--brand);color:#fff;transition:.15s}
+  .btn:hover{background:#1740b6}
+  .btn.ghost{background:#e8edf5;color:#334155}
+  .btn.ghost:hover{background:#dbe3ee}
+  .btn.mini{padding:6px 13px;font-size:12.5px}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid #e8edf5;padding:10px 10px;text-align:left;vertical-align:top}
+  th{background:#f8fafc;color:#475569;font-size:12px;font-weight:700;white-space:nowrap;position:sticky;top:0}
+  tr:hover td{background:#fafcff}
+  code{font-family:Consolas,"Courier New",monospace;background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:12.5px}
+  .key{background:var(--brand-soft)!important;font-weight:700;color:#173ea8}
+  .pill{display:inline-block;padding:2px 8px;border-radius:5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+  .pill.g{background:#e0f2fe;color:#075985}
+  .pill.y{background:#fef3c7;color:#92400e}
+  .pill.r{background:#fee2e2;color:#991b1b}
+  .verdict{border-radius:10px;padding:16px 18px;font-size:15px;font-weight:700;margin-bottom:14px}
+  .verdict.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #a7f3d0}
+  .verdict.no{background:var(--no-bg);color:var(--no);border:1px solid #fecaca}
+  .vlist{list-style:none;padding:0;margin:0}
+  .vlist li{padding:7px 0;border-bottom:1px dashed #e8edf5;font-size:13px}
+  .vlist li:last-child{border-bottom:0}
+  .vlist b{display:inline-block;min-width:82px;color:#475569}
+  details{border-top:1px solid var(--line)}
+  summary{cursor:pointer;padding:13px 18px;font-weight:700;font-size:14px;background:#f8fafc}
+  details .card-b{font-size:13px}
+  .rule{border-left:3px solid var(--brand);padding:2px 0 2px 12px;margin:14px 0}
+  .rule h4{margin:0 0 6px;font-size:13.5px;color:#1e3a8a}
+  .rule p{margin:4px 0;color:#475569}
+  .empty{text-align:center;color:var(--sub);padding:40px 10px}
+  .scroll{max-height:620px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+  .foot{font-size:12px;color:var(--sub);margin-top:10px}
+  @media print{.tabs,.tools,.btn{display:none!important}.card{box-shadow:none}.scroll{max-height:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>焊工资质<span>适用范围</span>查询工具</h1>
+      <div class="sub">依据 <b>TSG Z6002—2026</b>《特种设备焊接操作人员考核细则》（2026-08-01 施行，替代 2010 版）+ 市监特设发〔2026〕85号 · 适用于压力管道/压力容器焊工资质审查</div>
+    </div>
+    <div class="badge">2026 版规则 · 本地运行</div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab on" id="tabQuery" onclick="switchTab('query')">① 资质查范围</button>
+    <button class="tab" id="tabCheck" onclick="switchTab('check')">② 焊口反向校验</button>
+  </div>
+
+  <!-- 模式一 -->
+  <section id="mQuery">
+    <div class="card">
+      <div class="card-h">输入焊工资质项目代号 <span style="font-size:12px;font-weight:400;color:#64748b">支持批量，每行一个 / 分号分隔</span></div>
+      <div class="card-b">
+        <textarea id="qualInput" placeholder="示例：&#10;SMAW-FeⅡ-6G-15/76-Fef3J&#10;GTAW-FeⅣ-6G-3.5/57-FefS02&#10;SMAW-FeⅡ-2G-12-Fef3J"></textarea>
+        <div class="tools">
+          <button class="btn" onclick="doQuery()">查询适用范围</button>
+          <button class="btn ghost mini" onclick="fillDemo()">填入示例</button>
+          <button class="btn ghost mini" onclick="clearAll()">清空</button>
+          <button class="btn ghost mini" onclick="exportCsv()">导出 CSV</button>
+          <button class="btn ghost mini" onclick="window.print()">打印</button>
+        </div>
+        <div class="hint">格式：焊接方法-材料类别-位置-焊缝金属厚度[/管材外径]-填充金属（如 <code>GTAW-FeⅡ-6G-5/57-FefS</code>）。无外径项为板材试件。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">查询结果 <span id="cnt" style="font-size:12px;font-weight:400;color:#64748b"></span></div>
+      <div class="card-b" style="padding:0">
+        <div class="scroll" id="resultBox"><div class="empty">输入资质代号后点击"查询适用范围"</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 模式二 -->
+  <section id="mCheck" style="display:none">
+    <div class="card">
+      <div class="card-h">焊口参数校验 <span style="font-size:12px;font-weight:400;color:#64748b">判断该焊工资质能否覆盖此焊口</span></div>
+      <div class="card-b">
+        <div class="row cols-3">
+          <div>
+            <label>焊工资质代号</label>
+            <input id="ckQual" placeholder="SMAW-FeⅡ-6G-15/76-Fef3J">
+          </div>
+          <div>
+            <label>公称直径 DN（可自动带出外径）</label>
+            <select id="ckDN" onchange="onDN()"></select>
+          </div>
+          <div>
+            <label>管子外径 D（mm）</label>
+            <input id="ckD" type="number" step="0.1" placeholder="如 114.3">
+          </div>
+        </div>
+        <div class="row cols-3" style="margin-top:14px">
+          <div>
+            <label>管子壁厚 T（mm）</label>
+            <input id="ckT" type="number" step="0.1" placeholder="如 8">
+          </div>
+          <div>
+            <label>母材类别（可选）</label>
+            <select id="ckMat">
+              <option value="">不校验</option>
+              <option value="FeI">FeⅠ 碳素钢</option>
+              <option value="FeII">FeⅡ 低合金钢</option>
+              <option value="FeIII">FeⅢ 马氏体/铁素体不锈钢</option>
+              <option value="FeIV">FeⅣ 奥氏体不锈钢</option>
+            </select>
+          </div>
+          <div>
+            <label>焊接位置（可选）</label>
+            <select id="ckPos">
+              <option value="">不校验</option>
+              <option value="1G">1G 平焊</option>
+              <option value="2G">2G 横焊</option>
+              <option value="3G">3G 立焊</option>
+              <option value="4G">4G 仰焊</option>
+              <option value="5G">5G 水平固定</option>
+              <option value="6G">6G 45°固定（全位置）</option>
+            </select>
+          </div>
+        </div>
+        <div class="tools"><button class="btn" onclick="doCheck()">开始校验</button></div>
+      </div>
+    </div>
+
+    <!-- 与 RT 探伤工具·焊口台账联动 -->
+    <div class="card" id="linkCard">
+      <div class="card-h">联动：从焊口台账载入 <span style="font-size:12px;font-weight:400;color:#64748b">来自 RT 探伤工具的焊工/焊口数据，一键带入上方参数</span></div>
+      <div class="card-b">
+        <div class="row cols-3">
+          <div><label>焊工号</label><select id="lkWelder" onchange="onLkWelder()"><option value="">全部焊工</option></select></div>
+          <div><label>选择焊口</label><select id="lkWeld" onchange="onLkWeld()"><option value="">— 选择焊口 —</option></select></div>
+          <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn ghost mini" onclick="loadLedger()">刷新台账数据</button><span id="lkInfo" style="font-size:12px;color:#64748b"></span></div>
+        </div>
+        <div class="hint" id="lkWeldInfo" style="margin-top:10px">选择焊口后自动填入：外径 D、壁厚 T、母材类别、焊接位置；资质代号仍需填写或粘贴。</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-h">校验结果</div>
+      <div class="card-b" id="ckResult"><div class="empty">填写参数后点击"开始校验"</div></div>
+    </div>
+  </section>
+
+  <details>
+    <summary>判定规则与依据（展开核对）</summary>
+    <div class="card-b">
+      <div class="rule">
+        <h4>一、焊缝金属 / 壁厚覆盖范围 —— 表 A-7</h4>
+        <p>手工焊对接试件：t &lt; 12mm → 焊件焊缝金属厚度上限 <b>2t</b>，下限不限；t ≥ 12mm 且焊缝≥3层 → <b>不限</b>。</p>
+        <p>气焊：焊件厚度 ≤ 试件厚度。机动焊/自动焊（焊机操作工）：母材厚度与焊缝金属厚度<b>不限</b>。</p>
+        <p>半自动 GMAW 短路弧：t&lt;12mm → ≤1.1t；t≥12mm 且≥3层 → 不限（勘误后）。本工具按普通手工焊显示，短路弧请按 1.1t 复核。</p>
+      </div>
+      <div class="rule">
+        <h4>二、管材外径覆盖范围 —— 表 A-8</h4>
+        <p>试件外径 D&lt;25mm → 焊件外径 ≥D；25≤D&lt;76mm → ≥25mm；D≥76mm → ≥76mm。外径上限均为"不限"。</p>
+        <p>板材对接试件合格后适用于管材时，管外径须 ≥76mm。机动焊/自动焊不限。</p>
+        <p>向下立焊试件（代号含 X，如 5GX/6GX）：D≥300mm 时适用范围仍为 ≥76mm（注 A-4）。</p>
+      </div>
+      <div class="rule">
+        <h4>三、母材类别覆盖 —— 2026 版重大变化</h4>
+        <p><b>手工焊：通过 FeⅠ/FeⅡ/FeⅢ 任一类别任一钢号 → 视为通过三类全部钢号</b>（市监特设发〔2026〕85号，A4.3.2.1.1）。即 FeⅠ/Ⅱ/Ⅲ 三类别互通，考一个全覆盖。</p>
+        <p>FeⅣ → 覆盖 FeⅣ，及 FeⅣ与FeⅠ/Ⅱ/Ⅲ 组成的异种钢（不向下覆盖单一 FeⅠ/Ⅱ/Ⅲ 同种钢）。</p>
+        <p>类别定义（表 A-2）：FeⅠ=碳素钢（Q235/20#/L245）；FeⅡ=低合金钢（Q345/16Mn/15CrMo）；FeⅢ=Cr≥5%铬钼钢、马氏体/铁素体钢（12Cr5Mo/12Cr13）；FeⅣ=奥氏体及双相不锈钢（304/316L/2205）。</p>
+        <p class="foot">旧版（2010）为逐级覆盖 FeⅡ→FeⅠ+FeⅡ、FeⅢ→FeⅠ+FeⅡ+FeⅢ。2026 版证书仍在有效期内的，覆盖范围按新版执行。</p>
+      </div>
+      <div class="rule">
+        <h4>四、焊接位置覆盖</h4>
+        <p>1G→平；2G→平+横；3G→平+立；4G→平+仰；5G→平+横+立+仰；6G→全位置。带 F 为管板角接头（如 6FG）；带 X 为立向下焊，需单独考核。</p>
+        <p>2026 版"高难度覆盖低难度"：6G/6GX 管材试件可覆盖全部管板角接头项目；机动焊焊机操作工厚度/外径不限。</p>
+      </div>
+      <div class="rule">
+        <h4>六、2026 版其他变化（影响资质判定）</h4>
+        <p><b>GMAW（实芯）与 FCAW（药芯）为两种独立焊接方法，考试项目不得互相覆盖</b>（2010 版 GMAW 可代 FCAW，已取消）。</p>
+        <p>堆焊代号改用 <b>NS（耐蚀堆焊）/ NM（耐磨堆焊）</b>，替代旧版 N。异种母材试件类别用 "X/X" 表示。</p>
+        <p>项目代号格式：手工焊 ①-②-③-④/⑤-⑥-⑦；机动焊/自动焊 ①-②-③（方法-位置-工艺因素）。</p>
+      </div>
+      <div class="rule">
+        <h4>五、组合焊 / 氩电联焊（GTAW打底 + SMAW盖面）</h4>
+        <p>代号以"和"连接两段，如 <code>GTAW-FeⅡ-6G-3/140-FefS-02/11/12和SMAW-FeⅡ-6G(K)-9/140-Fef3J</code>。</p>
+        <p><b>表 A-7 的分档依据是试件母材厚度 T（全焊透时=整条焊缝总壁厚=打底t+填充t），不是单一方法的 t。</b>组合焊 T=3+9=12mm → 落入"T≥12"档 → 可焊壁厚<b>不限</b>（前提：全焊透、焊缝≥3层）。</p>
+        <p>GTAW 打底层的 t=3mm 只单独限制该焊工用 GTAW 熔敷金属的厚度（≤6mm），不决定整条焊缝的壁厚覆盖上限。T&lt;12mm 的组合试件才按 2t 计算上限。</p>
+        <p><b>组合焊自动展开独立项</b>：查询结果中，组合焊行下方会自动列出拆出的 GTAW / SMAW 两个独立项（浅蓝底小行）。若焊工未单独考某方法（如只有氩电联焊、未单独考 SMAW），可直接用拆出项作为该方法的独立资质。拆出的每项按<b>自身 t</b> 单独算壁厚：打底 GTAW t=3 → ≤6mm，盖面 SMAW t=9 → ≤18mm；这与组合焊整体按 T=12 → 不限是两回事，分别用于不同场景的资质审查。</p>
+        <p><b>冗余自动标注</b>：若某拆出项已被本次查询中的另一条资质完全覆盖（方法相同、母材相当、位置更广或相同、壁厚上限更高或相等、外径下限更小或相等），该行标为浅橙底并提示"冗余：已被第X条覆盖"——拆出值与单独考试重复时不必重复计入。判定时"单独考的整体项"优先于"拆出借用项"。</p>
+      </div>
+      <p class="foot">提示：本工具按"全焊透试件（t=T）"计算壁厚覆盖。若考试试件为部分焊透，t 小于试件壁厚，需按实际焊缝金属厚度重新核算。正式签发前请以原始焊工证及现行标准条文为准。</p>
+    </div>
+  </details>
+</div>
+
+<script>
+/* ---------- 基础数据 ---------- */
+const DN_MAP = {
+  "DN15":21.3,"DN20":26.9,"DN25":33.7,"DN32":42.4,"DN40":48.3,"DN50":60.3,
+  "DN65":76.1,"DN80":88.9,"DN100":114.3,"DN125":139.7,"DN150":168.3,
+  "DN200":219.1,"DN250":273,"DN300":323.9,"DN350":355.6,"DN400":406.4,
+  "DN450":457,"DN500":508,"DN600":610
+};
+const METHOD = {
+  SMAW:"焊条电弧焊", GTAW:"钨极氩弧焊", GMAW:"熔化极气保焊(实芯)", FCAW:"药芯焊丝气保焊(药芯)",
+  SAW:"埋弧焊", OFW:"气焊", ESW:"电渣焊", FRW:"摩擦焊", PAW:"等离子弧焊", EGW:"气电立焊", SW:"螺柱焊",
+  NS:"耐蚀堆焊", NM:"耐磨堆焊",
+  "GTAW(S)":"钨极氩弧焊(加丝)", BW:"摩擦焊"
+};
+/* ===== TSG Z6002-2026 母材覆盖规则 =====
+   市监特设发〔2026〕85号 + 细则 A4.3.2.1.1：
+   手工焊通过 FeⅠ/FeⅡ/FeⅢ 任一类别任一钢号 → 视为通过全部三类所有钢号；
+   FeⅣ → 覆盖 FeⅣ，以及 FeⅣ 与 FeⅠ/Ⅱ/Ⅲ 组成的异种钢。 */
+const MATERIAL_COVER = {
+  FeI:["FeⅠ","FeⅡ","FeⅢ（全部钢号）"], FeII:["FeⅠ","FeⅡ","FeⅢ（全部钢号）"], FeIII:["FeⅠ","FeⅡ","FeⅢ（全部钢号）"],
+  FeIV:["FeⅣ（及与FeⅠ/Ⅱ/Ⅲ异种钢）"],
+  FeV:["FeⅤ"], Cu:["Cu及铜合金"], Al:["Al及铝合金"], Ti:["Ti及钛合金"], Zr:["Zr及锆合金"]
+};
+/* 校验用：资质可覆盖的钢材等级集合（2026 新规） */
+const MAT_LEVEL = {FeI:1,FeII:2,FeIII:3,FeIV:4};
+const MAT_OK = {FeI:[1,2,3],FeII:[1,2,3],FeIII:[1,2,3],FeIV:[4]};
+const POS_COVER = {
+  "1G":"平焊","2G":"平+横","3G":"平+立","4G":"平+仰",
+  "5G":"平+横+立+仰","5GX":"平+立向下+仰","6G":"全位置","6GX":"全位置(立向下)",
+  "6FG":"全位置+管板角接","2FG":"平+横(管板)","4FG":"平+仰(管板)","5FG":"全位置(管板)"
+};
+/* 校验用：某位置试件可覆盖的焊接位置 */
+const COVER_POS = {
+  "1G":["1G"], "2G":["1G","2G"], "3G":["1G","3G"], "4G":["1G","4G"],
+  "5G":["1G","2G","3G","4G","5G"], "5GX":["5GX"],
+  "6G":["1G","2G","3G","4G","5G","6G"], "6GX":["1G","2G","3G","4G","5G","6G","6GX"],
+  "6FG":["1G","2G","3G","4G","5G","6G","6FG"], "2FG":["2FG"], "4FG":["4FG"], "5FG":["5FG"]
+};
+
+/* ---------- 工具函数 ---------- */
+function normalize(s){
+  return String(s||'').trim()
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+    .replace(/[－—–]/g,'-').replace(/[／]/g,'/')
+    .replace(/Ⅰ/g,'I').replace(/Ⅱ/g,'II').replace(/Ⅲ/g,'III')
+    .replace(/Ⅳ/g,'IV').replace(/Ⅴ/g,'V')
+    .replace(/\s+(?=(GTAW|SMAW|FCAW|GMAW|SAW|OFW|PAW)\-)/g,'和')  // 空格分隔的方法段也视为组合焊
+    .replace(/\s+/g,'');
+}
+function f(n){ return Number.isInteger(n)? String(n): String(Number(n.toFixed(2))); }
+/* 母材代号规范化：FEII → FeII，异种钢 FEI/FEII → FeI/FeII */
+function canonMat(s){
+  const m={FEI:'FeI',FEII:'FeII',FEIII:'FeIII',FEIV:'FeIV',FEV:'FeV',CU:'Cu',AL:'Al',TI:'Ti',NI:'Ni',ZR:'Zr'};
+  return String(s||'').split('/').map(x=>m[x]||x).join('/');
+}
+
+/* 壁厚覆盖：返回 {text, min, max}  max=null 表示不限 */
+function wallRange(t, method, auto){
+  if(auto) return {text:"不限（焊机操作工）",min:0,max:null};
+  if(method==='OFW') return {text:"≤ "+f(t)+" mm（不大于试件厚度）",min:0,max:t};
+  if(t<12) return {text:"≤ "+f(2*t)+" mm（下限不限）",min:0,max:2*t};
+  return {text:"不限（t≥12mm 且≥3层）",min:0,max:null};
+}
+/* 外径覆盖：返回 {text, min}  max恒不限 */
+function diaRange(D, hasTube, auto){
+  if(auto) return {text:"不限（焊机操作工）",min:0};
+  if(!hasTube) return {text:"≥ 76 mm（板材试件）",min:76};
+  if(D<25) return {text:"≥ "+f(D)+" mm",min:D};
+  if(D<76) return {text:"≥ 25 mm",min:25};
+  return {text:"≥ 76 mm",min:76};
+}
+
+/* 解析单个方法段（rawSeg 保留规范化前的原始写法，供拆分输出用） */
+function parseSeg(seg,rawSeg){
+  const p=seg.split('-').filter(Boolean);
+  const mRaw=(p[0]||'').toUpperCase();
+  const method=mRaw.replace(/\(.*?\)/g,'').replace(/^N\d+$/,'N');
+  const auto=/[()]/.test(mRaw);               // 焊机操作工（含括号工艺因素）
+  const material=canonMat(p[1]||'');
+  const position=(p[2]||'').toUpperCase();
+  const size=(p[3]||'');
+  const sm=size.match(/^([\d.]+)(?:\/([\d.]+))?$/);
+  if(!sm) return {error:"厚度段无法识别："+size};
+  const t=parseFloat(sm[1]), D=sm[2]?parseFloat(sm[2]):null;
+  if(!t||t<=0) return {error:"厚度无效"};
+  const posKey=Object.keys(POS_COVER).sort((a,b)=>b.length-a.length).find(k=>position.indexOf(k)===0)||position;
+  return {method, methodName:METHOD[method]||method, auto, material, position,
+          t, D, hasTube:D!==null, posKey, rawSeg:rawSeg||seg};
+}
+/* 解析资质代号（含"和"连接的组合焊，如氩电联焊） */
+function parse(raw){
+  const s=normalize(raw);
+  if(!s) return null;
+  // 组合焊：以"和"连接多个方法段（标准写法：GTAW打底 和 SMAW填充盖面）
+  const segs=s.split(/和/).map(x=>x.trim()).filter(Boolean);
+  const rawSegs=String(raw||'').trim().split(/和|\s+(?=(?:GTAW|SMAW|FCAW|GMAW|SAW|OFW|PAW)\-)/i).map(x=>x.trim()).filter(Boolean);
+  const parts=segs.map((sg,i)=>parseSeg(sg,rawSegs[i]));
+  if(parts.some(x=>x.error)) return {raw,error:parts.find(x=>x.error).error};
+
+  if(parts.length>1){
+    // 组合焊（氩电联焊）：打底 + 填充
+    const FILL=['SMAW','FCAW','GMAW','SAW','OFW'];
+    const root=parts.find(x=>x.method==='GTAW')||parts[0];
+    const fill=parts.find(x=>FILL.indexOf(x.method)>=0)||parts[parts.length-1];
+    const t=fill.t;
+    // 表A-7 分档依据是"试件母材厚度T"=组合试件总壁厚(打底+填充)，不是单一方法的t
+    const Ttotal=root.t+fill.t;
+    const D=fill.D!==null?fill.D:(root.D!==null?root.D:0);
+    const hasTube=fill.hasTube||root.hasTube;
+    const auto=fill.auto||root.auto;
+    let wall;
+    if(auto) wall={text:"不限（焊机操作工）",min:0,max:null};
+    else if(Ttotal>=12) wall={text:"不限（试件总壁厚 "+f(Ttotal)+"mm≥12，全焊透且≥3层）",min:0,max:null};
+    else wall={text:"≤ "+f(2*Ttotal)+" mm（下限不限）",min:0,max:2*Ttotal};
+    const dia=diaRange(D,hasTube,auto);
+    const material=fill.material||root.material;
+    const position=root.position||fill.position;
+    const posKey=root.posKey||fill.posKey;
+    const methodName=parts.map(x=>x.methodName).join(' + ');
+    const rootWall=wallRange(root.t,root.method,root.auto);
+    return {
+      raw, method:root.method+'+'+fill.method, methodName, auto, material, position,
+      t, D, hasTube, wall, dia, posKey, combo:true, rootT:root.t, fillT:fill.t, Ttotal,
+      rootWall, segs:parts,
+      matCover:(MATERIAL_COVER[material]||[material]).join(' / '),
+      posCover:POS_COVER[posKey]||position,
+      note:[
+        '组合焊（氩电联焊，全焊透）：试件总壁厚 '+f(Ttotal)+'mm = 打底'+f(root.t)+'+填充'+f(fill.t),
+        Ttotal>=12?'表A-7：T≥12mm → 可焊壁厚不限':'表A-7：T<12mm → 上限 2t='+f(2*Ttotal)+'mm',
+        '打底 '+root.method+' t='+f(root.t)+'mm：熔敷金属 '+rootWall.text,
+        D>=76?'外径≥76mm，上限不限':'',
+        fill.position!==root.position?'注意两段位置代号不同，按较严者执行':''
+      ].filter(Boolean)
+    };
+  }
+
+  const p=parts[0];
+  const wall=wallRange(p.t,p.method,p.auto);
+  const dia=diaRange(p.D===null?0:p.D,p.hasTube,p.auto);
+  return {
+    raw, method:p.method, methodName:p.methodName, auto:p.auto, material:p.material, position:p.position,
+    t:p.t, D:p.D, hasTube:p.hasTube, wall, dia, posKey:p.posKey, segs:parts,
+    matCover:(MATERIAL_COVER[p.material]||[p.material]).join(' / '),
+    posCover:POS_COVER[p.posKey]||p.position,
+    note:[
+      p.method==='OFW'?'气焊：按试件厚度封顶':'',
+      !p.hasTube&&!p.auto?'板材试件，仅覆盖 ≥76mm 管':'',
+      p.t>=12?'t≥12mm，须确认焊缝≥3层':'',
+      /X/.test(p.position)?'含立向下焊，单独考核':'',
+      p.auto?'焊机操作工：厚度/外径不限':'',
+      /^Fe(I|II|III)$/.test(p.material)?'2026新规：FeⅠ/Ⅱ/Ⅲ互通':'',
+      (p.method==='GMAW'||p.method==='FCAW')?'2026新规：GMAW/FCAW不互盖':''
+    ].filter(Boolean)
+  };
+}
+
+/* ---------- 模式一 ---------- */
+let LAST=[];
+function doQuery(){
+  const raw=document.getElementById('qualInput').value;
+  const list=raw.split(/[\n；;]+/).map(x=>x.trim()).filter(Boolean);
+  LAST=list.map(parse).filter(Boolean);
+  const box=document.getElementById('resultBox');
+  const comboCnt=LAST.filter(r=>r&&r.combo).length;
+  document.getElementById('cnt').textContent=LAST.length? '共 '+LAST.length+' 项'+(comboCnt?'（含 '+comboCnt+' 条组合焊，已自动展开独立项）':''):'';
+  if(!LAST.length){box.innerHTML='<div class="empty">未识别到有效资质代号</div>';return;}
+
+  // 可比对资质池（整体项 + 拆出项），用于冗余(被覆盖)判定
+  const pool=buildPool();
+
+  let h='<table><thead><tr><th>#</th><th>资质代号</th><th>焊接方法</th><th>母材类别<br>覆盖</th>'+
+        '<th>试件<br>t / D</th><th class="key">可焊管外径</th><th class="key">可焊壁厚</th>'+
+        '<th>位置覆盖</th><th>备注</th></tr></thead><tbody>';
+  LAST.forEach((r,i)=>{
+    if(r.error){
+      h+='<tr><td>'+(i+1)+'</td><td><code>'+esc(r.raw)+'</code></td><td colspan="7" style="color:#b91c1c">'+esc(r.error)+'</td></tr>';
+      return;
+    }
+    h+='<tr><td>'+(i+1)+'</td><td><code>'+esc(r.raw)+'</code></td>'+
+       '<td>'+esc(r.methodName)+(r.auto?'<br><span class="pill y">焊机操作工</span>':'')+'</td>'+
+       '<td>'+esc(r.matCover)+'</td>'+
+       '<td>'+(r.combo?('打底'+f(r.rootT)+' + 填充'+f(r.fillT)+'=T'+f(r.Ttotal)):f(r.t))+(r.D!==null?' / '+f(r.D):' / —')+'</td>'+
+       '<td class="key">'+esc(r.dia.text)+'</td>'+
+       '<td class="key">'+esc(r.wall.text)+'</td>'+
+       '<td>'+esc(r.posCover)+'</td>'+
+       '<td>'+(r.note.length?r.note.map(n=>'<span class="pill y">'+esc(n)+'</span>').join(' '):'—')+'</td></tr>';
+    // 组合焊：自动展开各方法独立项（按自身 t/D 单独算覆盖）
+    if(r.combo){
+      r.segs.map(segToItem).forEach((it,j)=>{
+        const selfLabel='第'+(i+1)+'.'+(j+1)+'条·拆出';
+        const by=redundantBy(it,pool);
+        // 已被其它资质完全覆盖的拆出项不显示，避免重复计入
+        if(by&&by!==selfLabel) return;
+        const role=it.method==='GTAW'?'打底':'填充盖面';
+        h+='<tr style="background:#f8fbff">'+
+           '<td style="color:#94a3b8;text-align:right">'+(i+1)+'.'+(j+1)+'</td>'+
+           '<td><span class="pill g">拆出·'+role+'</span> <code>'+esc(it.code)+'</code></td>'+
+           '<td>'+esc(it.methodName)+'</td>'+
+           '<td>'+esc(it.matCover)+'</td>'+
+           '<td>'+f(it.t)+(it.D!==null?' / '+f(it.D):' / —')+'</td>'+
+           '<td class="key">'+(it.dia.min===0?'不限':f(it.dia.min)+' mm')+'</td>'+
+           '<td class="key">'+(it.wall.max===null?'不限':f(it.wall.max)+' mm')+'</td>'+
+           '<td>'+esc(it.posCover)+'</td>'+
+           '<td><span class="pill y">按自身 t='+f(it.t)+' 单独计算</span></td></tr>';
+      });
+    }
+  });
+  box.innerHTML=h+'</tbody></table>';
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function fillDemo(){
+  document.getElementById('qualInput').value=
+    'GTAW-FeⅡ-6G-3/140-FefS-02/11/12和SMAW-FeⅡ-6G(K)-9/140-Fef3J\n'+
+    'SMAW-FeⅡ-6G-15/76-Fef3J\nGTAW-FeⅣ-6G-3.5/57-FefS02\nSMAW-FeⅡ-2G-12-Fef3J';
+}
+function clearAll(){
+  document.getElementById('qualInput').value='';
+  document.getElementById('resultBox').innerHTML='<div class="empty">输入资质代号后点击"查询适用范围"</div>';
+  document.getElementById('cnt').textContent='';
+}
+function exportCsv(){
+  if(!LAST.length){alert('请先查询');return;}
+  const head=['类型','资质代号','焊接方法','母材覆盖','试件t(mm)','试件D(mm)','可焊管外径','可焊壁厚','位置覆盖','备注'];
+  const rows=[];
+  const pool=buildPool();
+  LAST.forEach((r,i)=>{
+    if(!r||r.error) return;
+    rows.push(['整体',r.raw,r.methodName,r.matCover,r.t,r.D===null?'':r.D,r.dia.text,r.wall.text,r.posCover,r.note.join('；')]);
+    if(r.combo) r.segs.map(segToItem).forEach((it,j)=>{
+      const selfLabel='第'+(i+1)+'.'+(j+1)+'条·拆出';
+      const by=redundantBy(it,pool);
+      if(by&&by!==selfLabel) return; // 冗余拆出项不导出，与界面显示一致
+      rows.push(['拆出·'+(it.method==='GTAW'?'打底':'填充盖面'),it.code,it.methodName,it.matCover,it.t,it.D===null?'':it.D,it.dia.text,it.wall.text,it.posCover,'按自身 t 单独计算']);
+    });
+  });
+  const csv='\uFEFF'+[head,...rows].map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download='焊工资质适用范围.csv';a.click();URL.revokeObjectURL(a.href);
+}
+
+/* ---------- 模式二 ---------- */
+function initDN(){
+  const sel=document.getElementById('ckDN');
+  sel.innerHTML='<option value="">自定义外径</option>'+Object.keys(DN_MAP).map(k=>'<option value="'+DN_MAP[k]+'">'+k+' (φ'+DN_MAP[k]+')</option>').join('');
+}
+function onDN(){
+  const v=document.getElementById('ckDN').value;
+  if(v) document.getElementById('ckD').value=v;
+}
+/* 单项校验：资质 r 对焊口 D/T/mat/pos 的覆盖判断，返回 {pass, items} */
+function checkOne(r,D,T,mat,pos){
+  const items=[];
+  items.push({k:'管外径',ok:D>=r.dia.min,t:'需 '+r.dia.text+' ｜ 实际 φ'+f(D)+'mm'});
+  items.push({k:'壁厚',ok:r.wall.max===null||T<=r.wall.max,t:'需 '+r.wall.text+' ｜ 实际 '+f(T)+'mm'});
+  if(mat){
+    const lv=MAT_LEVEL[mat];
+    const mOK=lv!==undefined && (MAT_OK[r.material]||[]).indexOf(lv)>=0;
+    const cover=(MAT_OK[r.material]||[]).map(n=>Object.keys(MAT_LEVEL).find(k=>MAT_LEVEL[k]===n)).join('/')||'无';
+    items.push({k:'母材类别',ok:mOK,t:'资质 '+r.material+' 覆盖 '+cover+' ｜ 实际 '+mat});
+  }
+  if(pos){
+    const fgTarget=/FG$/.test(pos);
+    const pOK=(COVER_POS[r.posKey]||[r.position]).indexOf(pos)>=0 ||
+              (fgTarget && /^6G(X)?$/.test(r.posKey||r.position));
+    items.push({k:'焊接位置',ok:pOK,t:'资质位置 '+(r.position||'')+' ｜ 实际 '+pos+(fgTarget?'（管板角接）':'')});
+  }
+  return {pass:items.every(i=>i.ok),items};
+}
+function checkListHtml(items){
+  return '<ul class="vlist">'+items.map(i=>'<li><b>'+i.k+'</b> <span class="pill '+(i.ok?'g':'r')+'">'+(i.ok?'满足':'不满足')+'</span> '+esc(i.t)+'</li>').join('')+'</ul>';
+}
+function doCheck(){
+  const q=document.getElementById('ckQual').value;
+  const D=parseFloat(document.getElementById('ckD').value);
+  const T=parseFloat(document.getElementById('ckT').value);
+  const mat=document.getElementById('ckMat').value;
+  const pos=document.getElementById('ckPos').value;
+  const box=document.getElementById('ckResult');
+  const r=parse(q);
+  if(!r||r.error){box.innerHTML='<div class="verdict no">资质代号无法解析，请检查输入</div>';return;}
+  if(isNaN(D)||isNaN(T)||D<=0||T<=0){box.innerHTML='<div class="verdict no">请填写有效的管子外径和壁厚</div>';return;}
+
+  // 整体口径
+  const overall=checkOne(r,D,T,mat,pos);
+  let h='<div class="verdict '+(overall.pass?'ok':'no')+'">'+(overall.pass?'✔ 覆盖':'✘ 不覆盖')+'（整体口径'+(r.combo?'·组合焊工艺':'')+'）</div>';
+  h+=checkListHtml(overall.items);
+
+  // 组合焊：同步查询页逻辑，拆出各方法独立项分别校验
+  if(r.combo){
+    h+='<div style="margin-top:16px;padding-top:12px;border-top:2px dashed var(--line);font-weight:700;color:#1e3a8a">拆出的独立项校验（若实际仅用单一方法焊此口）</div>';
+    h+='<div class="hint" style="margin:2px 0 10px">组合焊整体按总壁厚 T='+f(r.Ttotal)+'mm 算；拆出的每项按自身 t 算。两者口径不同，按实际焊接工艺选用。</div>';
+    r.segs.forEach((sg,i)=>{
+      const it=segToItem(sg);
+      const sub=checkOne(it,D,T,mat,pos);
+      h+='<div style="margin:10px 0 4px;font-weight:600">拆出·'+(it.method==='GTAW'?'打底':'填充盖面')+' '+esc(it.methodName)+'</div>';
+      h+='<div class="verdict '+(sub.pass?'ok':'no')+'" style="font-size:13px;padding:8px 12px">'+(sub.pass?'✔ 覆盖':'✘ 不覆盖')+' · '+esc(it.code)+'</div>';
+      h+=checkListHtml(sub.items);
+    });
+  }
+  h+='<p class="foot">依据 TSG Z6002—2026：表 A-7（厚度）、表 A-8（外径）、A4.3.2.1.1（FeⅠ/Ⅱ/Ⅲ互通）、市监特设发〔2026〕85号。本校验为快速筛查，正式审查须核对焊工证原件及试件层数等条件。</p>';
+  box.innerHTML=h;
+}
+
+
+/* 把单段解析结果构造成"独立资质项"：每项按自身 t/D 单独算覆盖（组合焊拆分子行复用） */
+function segToItem(p){
+  const wall=wallRange(p.t,p.method,p.auto);
+  const dia=diaRange(p.D===null?0:p.D,p.hasTube,p.auto);
+  return {
+    code:p.rawSeg, method:p.method, methodName:p.methodName,
+    material:p.material, position:p.position,
+    matCover:(MATERIAL_COVER[p.material]||[p.material]).join(' / '),
+    t:p.t, D:p.D, hasTube:p.hasTube, wall, dia,
+    posKey:p.posKey, posCover:POS_COVER[p.posKey]||p.position,
+    auto:p.auto, source:'split'
+  };
+}
+/* 覆盖判定：a 的资质范围是否完全盖住 b（方法/母材/位置/壁厚/外径） */
+function covers(a,b){
+  if(a.method!==b.method || a.auto!==b.auto) return false;
+  const low=x=>/^Fe(I|II|III)$/.test(x||'');
+  if(a.material!==b.material && !(low(a.material)&&low(b.material))) return false;
+  const pa=COVER_POS[a.posKey]||[a.position], pb=COVER_POS[b.posKey]||[b.position];
+  if(!pb.every(p=>pa.indexOf(p)>=0)) return false;
+  if(a.wall.max!==null && (b.wall.max===null || a.wall.max<b.wall.max)) return false;
+  if(a.dia.min>b.dia.min) return false;
+  return true;
+}
+/* 严格覆盖：在 covers 基础上要求至少一项更宽，或"单独考"优先于"拆出借用" */
+function strictlyCovers(a,b){
+  if(!covers(a,b)) return false;
+  // 拆出项之间不互相标红：只有"单独考的整体项"可作为覆盖源去标红拆出借用项
+  if(b.source==='split' && a.source!=='whole' && a.source!=='single') return false;
+  const wa=a.wall.max, wb=b.wall.max;
+  const wallBetter = wa===null ? wb!==null : (wb!==null && wa>wb);
+  const diaBetter = a.dia.min<b.dia.min;
+  const posBetter = (COVER_POS[a.posKey]||[a.position]).length > (COVER_POS[b.posKey]||[b.position]).length;
+  // 完全相同也算覆盖（整体项 vs 拆出项）；整体项优先于拆出借用项
+  return wallBetter||diaBetter||posBetter||(a.source==='whole'||a.source==='single');
+}
+/* 找出覆盖某拆出项的那条资质，返回其显示名 */
+function redundantBy(item,pool){
+  for(const o of pool){
+    if(o.key===item.key) continue;
+    if(strictlyCovers(o,item)) return o.label;
+  }
+  return null;
+}
+/* 构建可比对资质池：每条整体项 + 每条拆出项 */
+function buildPool(){
+  const pool=[];
+  LAST.forEach((r,i)=>{
+    if(!r||r.error) return;
+    pool.push({key:'all'+i, label:'第'+(i+1)+'条·整体', method:r.method, material:r.material,
+               posKey:r.posKey, position:r.position, wall:r.wall, dia:r.dia, auto:r.auto, source:'whole'});
+    if(r.combo) r.segs.forEach((sg,j)=>{
+      const it=segToItem(sg);
+      pool.push({key:'seg'+i+'_'+j, label:'第'+(i+1)+'.'+(j+1)+'条·拆出', method:it.method, material:it.material,
+                 posKey:it.posKey, position:it.position, wall:it.wall, dia:it.dia, auto:it.auto, source:'split'});
+    });
+  });
+  return pool;
+}
+
+/* ---------- 与焊口台账联动 ---------- */
+let LEDGER = [];
+async function loadLedger(){
+  const info=document.getElementById('lkInfo');
+  info.textContent='载入中…';
+  try{
+    const r=await fetch('/api/weld-qual-data').then(x=>x.json());
+    if(!r.ok) throw new Error(r.error||'接口返回错误');
+    LEDGER=r.welds||[];
+    const ws=document.getElementById('lkWelder');
+    ws.innerHTML='<option value="">全部焊工</option>'+(r.welders||[]).map(w=>'<option value="'+esc(w)+'">'+esc(w)+'</option>').join('');
+    const cur=ws.value; ws.value=cur;
+    onLkWelder();
+    info.textContent='共 '+LEDGER.length+' 条焊口 / '+(r.welders||[]).length+' 名焊工';
+  }catch(e){info.textContent='联动不可用：'+e.message;}
+}
+function onLkWelder(){
+  const w=document.getElementById('lkWelder').value;
+  const list=LEDGER.filter(x=>!w||x.welder===w);
+  const sel=document.getElementById('lkWeld');
+  sel.innerHTML='<option value="">— 选择焊口 ('+list.length+') —</option>'+
+    list.map((x,i)=>'<option value="'+LEDGER.indexOf(x)+'">'+esc([x.line,x.weld_no].filter(Boolean).join('-')||('焊口'+(i+1)))+' · '+esc(x.spec)+' · '+esc(x.mat)+'</option>').join('');
+}
+function onLkWeld(){
+  const idx=document.getElementById('lkWeld').value;
+  if(idx==='') return;
+  const w=LEDGER[+idx]; if(!w) return;
+  if(w.D!=null) document.getElementById('ckD').value=w.D;
+  if(w.T!=null) document.getElementById('ckT').value=w.T;
+  if(w.fe) document.getElementById('ckMat').value=w.fe;
+  if(w.position) document.getElementById('ckPos').value=w.position;
+  const dnMatch=Object.keys(DN_MAP).find(k=>Math.abs(DN_MAP[k]-w.D)<0.6);
+  document.getElementById('ckDN').value=dnMatch||'';
+  document.getElementById('lkWeldInfo').innerHTML=
+    '焊工 <b>'+esc(w.welder||'—')+'</b> ｜ '+esc(w.line||'')+' '+esc(w.weld_no||'')+
+    ' ｜ 规格 '+esc(w.spec||'—')+' ｜ 材质 '+esc(w.mat||'—')+
+    (w.method?' ｜ 方法 '+esc(w.method):'')+' ｜ 位置 '+esc(w.position||'—')+
+    (w.fe?'':' ｜ <span style="color:#b45309">材质未映射到 Fe 类别，请手动选择母材</span>');
+}
+
+/* ---------- 切换 ---------- */
+function switchTab(m){
+  const q=m==='query';
+  document.getElementById('mQuery').style.display=q?'':'none';
+  document.getElementById('mCheck').style.display=q?'none':'';
+  document.getElementById('tabQuery').className='tab'+(q?' on':'');
+  document.getElementById('tabCheck').className='tab'+(q?'':' on');
+}
+initDN();
+loadLedger();
+</script>
+</body>
+</html>

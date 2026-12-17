@@ -54,6 +54,7 @@ a{color:var(--accent2);text-decoration:none}
   <button data-tab="ledger">焊口台账</button>
   <button data-tab="generate">RT委托单</button>
   <button data-tab="weldrec">焊接记录</button>
+  <button data-tab="welderqual" style="color:#1d4ed8">焊工资质</button>
   <button data-tab="sht3503">3503标准表</button>
   <button data-tab="history">历史记录</button>
 </nav>
@@ -182,6 +183,10 @@ a{color:var(--accent2);text-decoration:none}
   </div>
   <div class="row" style="margin-top:16px"><button class="act" id="btnSht">生成四张标准表</button><button class="ghost" id="btnShtClear">清空</button><label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="shtPdf" checked> 同时导出 PDF<span style="color:var(--muted);font-size:12px">（只出 Word 更快）</span></label></div>
   <div id="shtMsg"></div>
+</section>
+
+<section id="tab-welderqual" class="card hidden" style="padding:0;overflow:hidden">
+  <iframe src="{{ api_base }}/welder-qual" style="width:100%;height:78vh;border:0;display:block" title="焊工资质适用范围查询工具"></iframe>
 </section>
 
 <section id="tab-history" class="card hidden">

@@ -407,6 +407,77 @@ def index():
     return render_template("index.html", api_base=API_BASE, server_mode=SERVER_MODE)
 
 
+@app.get("/welder-qual")
+def welder_qual_page():
+    """焊工资质适用范围查询工具（自包含单页，作为软件内的一个功能模块）。"""
+    return render_template("welder_qual.html")
+
+
+# 常用钢材牌号 -> TSG Z6002-2026 母材类别（表 A-2）
+_STEEL_TO_FE = {
+    "20": "FeI", "20#": "FeI", "10": "FeI", "10#": "FeI", "Q235": "FeI", "Q235B": "FeI",
+    "L245": "FeI", "L210": "FeI",
+    "Q345": "FeII", "Q345B": "FeII", "16MN": "FeII", "15CRMOR": "FeII", "12CR1MOV": "FeII",
+    "L360": "FeII", "L415": "FeII",
+    "12CR5MO": "FeIII", "1CR5MO": "FeIII", "12CR13": "FeIII", "410": "FeIII",
+    "304": "FeIV", "06CR19NI10": "FeIV", "316L": "FeIV", "022CR17NI12MO2": "FeIV",
+    "2205": "FeIV", "321": "FeIV",
+}
+
+
+def _steel_fe(mat):
+    """把材质牌号映射为资格工具使用的 Fe 类别；无法识别返回空串（不校验）。"""
+    if not mat:
+        return ""
+    key = str(mat).strip().upper().replace(" ", "")
+    if key.startswith("FE"):
+        return key[:4] if key[:4] in {"FeI", "FeII", "FeIII", "FeIV"} else ""
+    return _STEEL_TO_FE.get(key, "")
+
+
+def _spec_dt(spec):
+    """从 'φ45*5' / '45x5' / 'Φ45×5' 解析出 (外径, 壁厚)。"""
+    m = re.search(r"([\d.]+)\s*[x*×X]\s*([\d.]+)", str(spec or ""))
+    if not m:
+        return None, None
+    try:
+        return float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None, None
+
+
+@app.get("/api/weld-qual-data")
+def api_weld_qual_data():
+    """供资质工具联动：把焊口台账的焊工/规格/材质/位置等参数聚合输出。"""
+    rows = []
+    try:
+        with db() as conn:
+            for r in conn.execute(
+                "SELECT line, unit, weld_no, welder, welder2, spec, mat, method, payload "
+                "FROM welds ORDER BY line, weld_no"
+            ):
+                d = dict(r)
+                pos = ""
+                try:
+                    pl = json.loads(d.get("payload") or "{}")
+                    pos = str(pl.get("c19") or "").strip()
+                except Exception:
+                    pass
+                D, T = _spec_dt(d.get("spec"))
+                welder = (d.get("welder") or d.get("welder2") or "").strip()
+                rows.append({
+                    "line": d.get("line") or "", "unit": d.get("unit") or "",
+                    "weld_no": d.get("weld_no") or "", "welder": welder,
+                    "spec": d.get("spec") or "", "mat": d.get("mat") or "",
+                    "method": d.get("method") or "", "position": pos,
+                    "D": D, "T": T, "fe": _steel_fe(d.get("mat")),
+                })
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+    welders = sorted({r["welder"] for r in rows if r["welder"]})
+    return jsonify(ok=True, welders=welders, welds=rows)
+
+
 @app.get("/api/health")
 def api_health():
     """服务器部署健康检查：反向代理/监控可直接探活。"""
@@ -441,6 +512,7 @@ def api_capabilities():
             "/api/welds/clear", "/api/codes", "/api/task/<tid>", "/api/generate",
             "/api/gens", "/api/report-options", "/api/weld-record", "/api/reports",
             "/api/sht-generate", "/api/history", "/api/download/<name>",
+            "/welder-qual", "/api/weld-qual-data",
         ],
     )
 
