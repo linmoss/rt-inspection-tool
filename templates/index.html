@@ -259,30 +259,60 @@ function resultLinks(r){
   return s;
 }
 
+// 统一请求：超时 / 非 JSON / HTTP 错误一律转成可读异常，绝不把界面永久卡在“导入中”。
+async function apiJSON(url, opts, timeoutMs){
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(), timeoutMs||180000);
+  try{
+    const resp=await fetch(url, Object.assign({},opts||{},{signal:ctl.signal}));
+    const text=await resp.text();
+    let data;
+    try{ data=JSON.parse(text) }
+    catch(_){ throw new Error(text?('服务器返回异常：'+text.slice(0,160)):'服务器无响应') }
+    if(!resp.ok && !data.error) throw new Error('请求失败（HTTP '+resp.status+'）');
+    return data;
+  }catch(e){
+    if(e.name==='AbortError') throw new Error('请求超时，请检查文件是否过大或 Excel 是否占用该文件');
+    throw e;
+  }finally{ clearTimeout(timer) }
+}
+
 async function loadSource(){
-  const r=await fetch('/api/source').then(x=>x.json());
-  const s=r.source;
-  if(s&&s.exists){
-    $('#path').value=s.path;
-    $('#sourceInfo').innerHTML=`源文件：${s.path.split(/[\\/]/).pop()} ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
-  }else{
-    $('#sourceInfo').textContent=s&&!s.exists?'源文件已不存在，请重新选择文件':'尚未记住源文件，用「文件路径」导入一次即可启用同步';
-  }
+  try{
+    const r=await apiJSON('/api/source',{},15000);
+    const s=r.source;
+    if(s&&s.exists){
+      $('#path').value=s.path;
+      $('#sourceInfo').innerHTML=`源文件：${s.path.split(/[\\/]/).pop()} ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
+    }else{
+      $('#sourceInfo').textContent=s&&!s.exists?'源文件已不存在，请重新选择文件':'尚未记住源文件，用「文件路径」导入一次即可启用同步';
+    }
+  }catch(e){ $('#sourceInfo').textContent='读取源文件信息失败：'+e.message }
 }
 $('#btnImport').onclick=async()=>{
   const fd=new FormData();
   const f=$('#file').files[0];
-  if(f) fd.append('file',f); else fd.append('path',$('#path').value.trim());
-  msg($('#importMsg'),'导入中…');
-  const r=await fetch('/api/import',{method:'POST',body:fd}).then(x=>x.json());
-  if(r.ok){msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
-  else msg($('#importMsg'),'导入失败：'+r.error,true);
+  const p=$('#path').value.trim();
+  if(!f && !p){ msg($('#importMsg'),'请先选择文件或填写文件路径',true); return }
+  if(f) fd.append('file',f); else fd.append('path',p);
+  const btn=$('#btnImport'); btn.disabled=true;
+  msg($('#importMsg'),'导入中…（近 7000 行约需 5 秒，请勿重复点击）');
+  try{
+    const r=await apiJSON('/api/import',{method:'POST',body:fd},300000);
+    if(r.ok){msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
+    else msg($('#importMsg'),'导入失败：'+r.error,true);
+  }catch(e){ msg($('#importMsg'),'导入失败：'+e.message,true) }
+  finally{ btn.disabled=false }
 };
 $('#btnSync').onclick=async()=>{
+  const btn=$('#btnSync'); btn.disabled=true;
   msg($('#importMsg'),'正在从源文件同步…');
-  const r=await fetch('/api/sync',{method:'POST'}).then(x=>x.json());
-  if(r.ok){msg($('#importMsg'),`同步完成：${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
-  else msg($('#importMsg'),'同步失败：'+r.error,true);
+  try{
+    const r=await apiJSON('/api/sync',{method:'POST'},300000);
+    if(r.ok){msg($('#importMsg'),`同步完成：${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
+    else msg($('#importMsg'),'同步失败：'+r.error,true);
+  }catch(e){ msg($('#importMsg'),'同步失败：'+e.message,true) }
+  finally{ btn.disabled=false }
 };
 
 async function loadSettings(){

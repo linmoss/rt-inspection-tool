@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template, request, send_file
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
+from werkzeug.exceptions import HTTPException
 
 import features
 import sht3503
@@ -84,6 +86,23 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__, template_folder=str(APP_DIR / "templates"), static_folder=str(APP_DIR / "static"))
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
+
+
+@app.errorhandler(Exception)
+def api_error_json(e):
+    """所有 /api/* 一律返回 JSON。
+
+    之前后端抛异常时 Flask 返回 HTML 500，前端 x.json() 直接抛错且无 catch，
+    界面就永久停在「导入中…」。这里统一兜底成 JSON，前端一定能拿到 error。
+    """
+    if request.path.startswith("/api/"):
+        if isinstance(e, HTTPException):
+            return jsonify(ok=False, error=e.description or e.name), e.code
+        app.logger.exception("API 内部错误：%s", request.path)
+        return jsonify(ok=False, error="服务器内部错误：%s" % e), 500
+    if isinstance(e, HTTPException):
+        return e
+    raise e
 
 # RT委托设置 行号（与 VBA 常量一致）
 SETTING_ROWS = {
@@ -332,12 +351,17 @@ def delete_rows_keep_merges(ws, start, amount):
 
 # ------------------------------ 读取源表 ------------------------------
 
-def last_weld_row(ws, first_data_row=3, col_of=None):
+def last_weld_row(ws, first_data_row=3, col_of=None, grid=None):
+    """找最后一条有数据的行。grid 为一次性批量读入的内存元组，避免逐格 ws.cell()。"""
     if col_of is None:
         col_of = lambda n: n
+    if grid is None:
+        grid = list(ws.iter_rows(values_only=True))
     def col_last(c):
-        for r in range(ws.max_row, first_data_row - 1, -1):
-            if nz(ws.cell(r, col_of(c)).value):
+        cc = col_of(c)
+        for r in range(len(grid), first_data_row - 1, -1):
+            row = grid[r - 1]
+            if cc <= len(row) and nz(row[cc - 1]):
                 return r
         return first_data_row - 1
     return max(col_last(c) for c in (4, 7, 16, 30, 10))
@@ -357,27 +381,36 @@ def read_welds(wb):
     if "焊缝信息" not in wb.sheetnames:
         raise ValueError("工作簿中缺少「焊缝信息」工作表")
     ws = wb["焊缝信息"]
+    # 一次性批量读入内存（近 7000 行 x 47 列）。逐格 ws.cell() 会产生约 45 万次
+    # 调用，实测 2.6s；iter_rows(values_only=True) 只需 ~0.1s，这是导入慢的主因。
+    grid = list(ws.iter_rows(values_only=True))
+    def cell_rc(r, c):
+        if r < 1 or r > len(grid) or c < 1 or c > len(grid[r - 1]):
+            return None
+        return grid[r - 1][c - 1]
+
     # 兼容表头在第 1 行（独立模板）或第 2 行（原数据库）的情况。
     header_row = None
-    for r in range(1, min(6, ws.max_row) + 1):
-        if any(nz(ws.cell(r, c).value) == "焊口号" for c in range(1, min(ws.max_column, 47) + 1)):
+    for r in range(1, min(6, len(grid)) + 1):
+        row = grid[r - 1]
+        if any(nz(row[c - 1]) == "焊口号" for c in range(1, min(len(row), 47) + 1)):
             header_row = r
             break
     first_data_row = (header_row + 1) if header_row else 3
     # 表头名 -> 实际列号：精简模板列变少/错位也能正确读；读不到则回退到原固定列号。
     colmap = {}
     if header_row:
-        for c in range(1, ws.max_column + 1):
-            name = nz(ws.cell(header_row, c).value)
+        for c in range(1, len(grid[header_row - 1]) + 1):
+            name = nz(grid[header_row - 1][c - 1])
             if name in CANON_HEADER:
                 colmap.setdefault(CANON_HEADER[name], c)
     def col_of(n):
         return colmap.get(n, n)
-    last = last_weld_row(ws, first_data_row, col_of)
+    last = last_weld_row(None, first_data_row, col_of, grid=grid)
     rows = []
     for r in range(first_data_row, last + 1):
         def val(n):
-            return cell_text(ws.cell(r, col_of(n)).value)
+            return cell_text(cell_rc(r, col_of(n)))
         rec = {"src_row": r}
         for key, c in WELD_COLS.items():
             rec[key] = val(c)
@@ -552,6 +585,7 @@ def source_info():
 
 def apply_import(path, keep_manual=False):
     """读取工作簿并覆盖台账。keep_manual=True 时保留软件内已分配的编号与备注。"""
+    t0 = time.time()
     wb = load_workbook(path, data_only=True, keep_vba=False)
     settings = read_settings(wb)
     welds = read_welds(wb)
@@ -583,8 +617,11 @@ def apply_import(path, keep_manual=False):
              welder,welder2,method,note,detect_time,groove,level,payload)
             VALUES(:src_row,:line,:unit,:weld_no,:rt1,:rt2,:spec,:mat,:ratio,:heat,
                    :welder,:welder2,:method,:note,:detect_time,:groove,:level,:payload)""", welds)
-    return len(welds), sorted({w["rt1"] for w in welds if w["rt1"]} |
-                              {w["rt2"] for w in welds if w["rt2"]})
+    count = len(welds)
+    codes = sorted({w["rt1"] for w in welds if w["rt1"]} |
+                   {w["rt2"] for w in welds if w["rt2"]})
+    app.logger.info("导入完成：%s，%d 条焊口，耗时 %.2fs", path, count, time.time() - t0)
+    return count, codes
 
 
 @app.post("/api/import")
