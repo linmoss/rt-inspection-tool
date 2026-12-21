@@ -628,6 +628,8 @@ def apply_import(path, keep_manual=False):
 def api_import():
     f = request.files.get("file")
     path = nz(request.form.get("path"))
+    # 默认保留软件内已分配的 RT 编号和备注，避免重新导入把人工成果冲掉。
+    keep_manual = request.form.get("keep_manual", "1").strip().lower() not in ("0", "false", "no")
     tmp = None
     if f and f.filename:
         suffix = Path(f.filename).suffix or ".xlsm"
@@ -644,7 +646,7 @@ def api_import():
         if not allowed:
             return jsonify(ok=False, error="文件路径不在服务器允许的导入目录内"), 400
     try:
-        count, codes = apply_import(path)
+        count, codes = apply_import(path, keep_manual=keep_manual)
         remember_source(path, upload=bool(f and f.filename))
         return jsonify(ok=True, weld_count=count, codes=codes)
     except Exception as e:
@@ -667,7 +669,7 @@ def api_sync():
     if IMPORT_ROOTS and not any(is_under(Path(info["path"]), root) for root in IMPORT_ROOTS):
         return jsonify(ok=False, error="源文件路径不在服务器允许的导入目录内"), 400
     try:
-        count, codes = apply_import(info["path"])
+        count, codes = apply_import(info["path"], keep_manual=True)
         remember_source(info["path"])
         return jsonify(ok=True, weld_count=count, codes=codes)
     except Exception as e:

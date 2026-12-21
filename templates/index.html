@@ -69,6 +69,7 @@ a{color:var(--accent2);text-decoration:none}
   <h2>导入焊接数据库</h2>
   <div class="row"><label>选择文件</label><input type="file" id="file"></div>
   <div class="row"><label>或文件路径</label><input type="text" id="path" placeholder="C:\...\焊接数据库.xlsm"><button class="act" id="btnImport">导入</button></div>
+  <div class="row"><label>人工数据</label><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="keepManual" checked> 重新导入时保留已分配的 RT 编号和备注（默认保留）</label></div>
   <div id="importMsg"></div>
   <p style="color:var(--muted)">导入「焊缝信息」和「RT委托设置」，会覆盖当前台账与参数。</p>
   <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
@@ -295,6 +296,7 @@ $('#btnImport').onclick=async()=>{
   const p=$('#path').value.trim();
   if(!f && !p){ msg($('#importMsg'),'请先选择文件或填写文件路径',true); return }
   if(f) fd.append('file',f); else fd.append('path',p);
+  fd.append('keep_manual', $('#keepManual').checked ? '1' : '0');
   const btn=$('#btnImport'); btn.disabled=true;
   msg($('#importMsg'),'导入中…（近 7000 行约需 5 秒，请勿重复点击）');
   try{
