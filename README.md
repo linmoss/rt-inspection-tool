@@ -87,7 +87,7 @@ dist/RT探伤委托单生成工具.exe   免安装可执行程序
 
 ## API 端点
 
-由源码路由自动生成（2026-12-20 同步）：
+由源码路由自动生成（2026-12-21 同步）：
 
 | 方法 | 路径 |
 | --- | --- |
@@ -114,6 +114,11 @@ dist/RT探伤委托单生成工具.exe   免安装可执行程序
 | `POST` | `/api/sht-generate` |
 | `GET` | `/api/history` |
 | `GET` | `/api/download/<path:name>` |
+| `GET` | `/api/pkg/tables` |
+| `POST` | `/api/pkg/tables/<table>` |
+| `POST` | `/api/pkg/import-reference` |
+| `POST` | `/api/pkg/generate` |
+| `GET` | `/api/pkg/packages` |
 
 ## 模板说明
 

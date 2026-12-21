@@ -56,6 +56,7 @@ a{color:var(--accent2);text-decoration:none}
   <button data-tab="weldrec">焊接记录</button>
   <button data-tab="welderqual" style="color:#1d4ed8">焊工资质</button>
   <button data-tab="sht3503">3503标准表</button>
+  <button data-tab="pkg" style="color:#1d4ed8">试压包资料</button>
   <button data-tab="history">历史记录</button>
 </nav>
 <main>
@@ -185,6 +186,44 @@ a{color:var(--accent2);text-decoration:none}
   <div id="shtMsg"></div>
 </section>
 
+<section id="tab-pkg" class="card hidden">
+  <h2>试压包资料生成</h2>
+  <p style="color:var(--muted)">从宏程序移植的整套交工资料。试压包编号/页码通过「试压包-管线对照表」关联你的焊缝台账；资料表模板取自原宏。生成结果保存到 output/试压包-&lt;编号&gt;/ 目录。</p>
+
+  <details open style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
+    <summary style="cursor:pointer;font-weight:600">① 导入参考数据（可选）</summary>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0">直接导入原宏的《焊接数据库及试压包.xlsm》，自动读取「参考数据」表里的试压包参数、管线设计参数、弹簧数据。也可在下方手工维护。</p>
+    <div class="row"><label>xlsm 文件</label><input type="text" id="pkgRefPath" placeholder="C:\...\焊接数据库及试压包.xlsm" style="flex:1;min-width:300px"><button class="ghost" id="btnImportRef">导入</button></div>
+    <div id="pkgImportMsg"></div>
+  </details>
+
+  <details style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
+    <summary style="cursor:pointer;font-weight:600">② 维护参数表（试压包 / 管线设计 / 管线对照）</summary>
+    <div id="pkgTables" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:10px"><button class="ghost" id="btnSavePkgTables">保存全部参数表</button></div>
+    <div id="pkgTableMsg"></div>
+  </details>
+
+  <details open style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
+    <summary style="cursor:pointer;font-weight:600">③ 选择试压包并生成</summary>
+    <div class="row" style="margin:10px 0;align-items:flex-start">
+      <label style="min-width:90px">试压包</label>
+      <div id="pkgCheckList" style="flex:1;display:flex;flex-wrap:wrap;gap:8px 16px;min-height:24px"></div>
+      <button class="ghost" id="btnRefreshPkgs">刷新</button>
+    </div>
+    <div class="row" style="align-items:flex-start;margin:10px 0">
+      <label style="min-width:90px">生成资料</label>
+      <div id="pkgKindList" style="flex:1;display:flex;flex-wrap:wrap;gap:8px 16px"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="act" id="btnPkgGenerate">生成选中资料</button>
+      <label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="pkgPdf" checked> 同时导出 PDF</label>
+    </div>
+    <div id="pkgMsg"></div>
+    <div id="pkgResult" style="margin-top:10px"></div>
+  </details>
+</section>
+
 <section id="tab-welderqual" class="card hidden" style="padding:0;overflow:hidden">
   <iframe src="{{ api_base }}/welder-qual" style="width:100%;height:78vh;border:0;display:block" title="焊工资质适用范围查询工具"></iframe>
 </section>
@@ -217,6 +256,7 @@ $$('nav button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='generate') loadCodes();
   if(b.dataset.tab==='weldrec') loadGens();
   if(b.dataset.tab==='sht3503') loadShtOptions();
+  if(b.dataset.tab==='pkg') loadPkgData();
   if(b.dataset.tab==='history') loadHistory();
 });
 
@@ -488,6 +528,103 @@ async function loadShtDefaults(){
     shtLevel:'level',shtArea:'area',shtCategory:'category'};
   for(const id in map){const el=$('#'+id); if(el && !el.value && m[map[id]]) el.value=m[map[id]];}
 }
+// ---------- 试压包资料 ----------
+const PKG_TABLE_META={
+  pkg_ref:{label:'试压包参数',cols:['pkg_no','sys_no','sys_name','design_temp','design_press','medium','test_press','blow','clean','pkg_type']},
+  line_ref:{label:'管线设计参数',cols:['line_no','design_temp','design_press','line_level','rt_ratio','material','op_medium','leak_test','pid_no']},
+  pkg_lines:{label:'试压包-管线对照',cols:['line_no','pkg_no','page','single_no']}
+};
+let pkgState={tables:{},kinds:[]};
+function escHtml(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function renderPkgTables(){
+  const box=$('#pkgTables'); if(!box) return;
+  let h='';
+  for(const key in PKG_TABLE_META){
+    const meta=PKG_TABLE_META[key], rows=pkgState.tables[key]||[];
+    h+=`<div style="margin:10px 0 16px"><b>${meta.label}</b> <span style="color:var(--muted);font-size:12px">(${rows.length} 行)</span>`;
+    h+=`<table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr>`;
+    meta.cols.forEach(c=>h+=`<th style="border:1px solid var(--line);padding:4px">${c}</th>`);
+    h+=`<th style="border:1px solid var(--line)"></th></tr></thead><tbody>`;
+    rows.forEach((r,ri)=>{
+      h+=`<tr data-t="${key}" data-r="${ri}">`;
+      meta.cols.forEach(c=>h+=`<td style="border:1px solid var(--line);padding:2px"><input data-k="${c}" value="${escHtml(r[c])}" style="width:100%;min-width:70px;border:0;background:transparent"></td>`);
+      h+=`<td style="border:1px solid var(--line)"><button class="ghost pkg-delrow" data-t="${key}" data-r="${ri}" style="padding:2px 6px">×</button></td></tr>`;
+    });
+    h+=`</tbody></table><button class="ghost pkg-addrow" data-t="${key}" style="margin-top:4px">+ 添加行</button></div>`;
+  }
+  box.innerHTML=h;
+  box.querySelectorAll('.pkg-addrow').forEach(b=>b.onclick=()=>{
+    const meta=PKG_TABLE_META[b.dataset.t];
+    pkgState.tables[b.dataset.t].push(Object.fromEntries(meta.cols.map(c=>[c,''])));
+    renderPkgTables();
+  });
+  box.querySelectorAll('.pkg-delrow').forEach(b=>b.onclick=()=>{
+    pkgState.tables[b.dataset.t].splice(+b.dataset.r,1); renderPkgTables();
+  });
+}
+async function loadPkgData(){
+  try{
+    const r=await fetch('/api/pkg/tables').then(x=>x.json());
+    pkgState.tables=r.tables; pkgState.kinds=r.kinds||[];
+    renderPkgTables();
+    // 试压包复选
+    const pkgs=(r.tables.pkg_ref||[]).map(x=>x.pkg_no).filter(Boolean);
+    $('#pkgCheckList').innerHTML=pkgs.length
+      ? pkgs.map((p,i)=>`<label><input type="checkbox" class="pkgCheck" value="${escHtml(p)}" ${i===0?'checked':''}> ${escHtml(p)}</label>`).join('')
+      : '<span style="color:var(--muted)">尚无试压包参数，请先导入参考数据或手工添加</span>';
+    // 资料类型复选（默认全选）
+    $('#pkgKindList').innerHTML=pkgState.kinds.map(k=>`<label><input type="checkbox" class="kindCheck" value="${k.key}" checked> ${escHtml(k.label)}</label>`).join('');
+  }catch(e){msg($('#pkgMsg'),'加载失败：'+e.message,true)}
+}
+$('#btnRefreshPkgs')&&($('#btnRefreshPkgs').onclick=loadPkgData);
+$('#btnImportRef')&&($('#btnImportRef').onclick=async()=>{
+  const path=$('#pkgRefPath').value.trim();
+  if(!path){msg($('#pkgImportMsg'),'请填写 xlsm 路径',true);return}
+  try{
+    const r=await fetch('/api/pkg/import-reference',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(x=>x.json());
+    if(!r.ok)throw new Error(r.error);
+    msg($('#pkgImportMsg'),`导入成功：试压包 ${r.pkg} 条、管线 ${r.lines} 条、弹簧 ${r.springs} 条`);
+    loadPkgData();
+  }catch(e){msg($('#pkgImportMsg'),'导入失败：'+e.message,true)}
+});
+$('#btnSavePkgTables')&&($('#btnSavePkgTables').onclick=async()=>{
+  const box=$('#pkgTables');
+  for(const key in PKG_TABLE_META){
+    const rows=[];
+    box.querySelectorAll(`tr[data-t="${key}"]`).forEach(tr=>{
+      const o={}; tr.querySelectorAll('input[data-k]').forEach(i=>o[i.dataset.k]=i.value);
+      rows.push(o);
+    });
+    pkgState.tables[key]=rows;
+  }
+  try{
+    for(const key in PKG_TABLE_META){
+      const r=await fetch('/api/pkg/tables/'+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:pkgState.tables[key]})}).then(x=>x.json());
+      if(!r.ok)throw new Error(r.error);
+    }
+    msg($('#pkgTableMsg'),'参数表已保存'); loadPkgData();
+  }catch(e){msg($('#pkgTableMsg'),'保存失败：'+e.message,true)}
+});
+$('#btnPkgGenerate')&&($('#btnPkgGenerate').onclick=async()=>{
+  const pkgs=$$('.pkgCheck:checked').map(x=>x.value);
+  const kinds=$$('.kindCheck:checked').map(x=>x.value);
+  if(!pkgs.length){msg($('#pkgMsg'),'请至少选择一个试压包',true);return}
+  if(!kinds.length){msg($('#pkgMsg'),'请至少选择一种资料',true);return}
+  try{
+    const r0=await fetch('/api/pkg/generate',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({pkgs,kinds,pdf:$('#pkgPdf').checked})}).then(x=>x.json());
+    if(!r0.ok)throw new Error(r0.error);
+    const r=await pollTask(r0.task,'试压包资料生成');
+    let s='';
+    (r.packages||[]).forEach(p=>{
+      s+=`<b>${escHtml(p.pkg)}</b> · ${p.welds} 道焊口 · 生成 ${p.files.length} 份资料<br>`;
+      if(p.skipped&&p.skipped.length) s+=`<span style="color:var(--muted);font-size:12px">跳过：${p.skipped.map(escHtml).join('；')}</span><br>`;
+    });
+    s+=`<a href="${apiUrl('/api/pkg/packages')}" target="_blank">查看生成文件列表</a>`;
+    msg($('#pkgMsg'),'生成完成'); $('#pkgResult').innerHTML=s;
+  }catch(e){msg($('#pkgMsg'),'生成失败：'+e.message,true)}
+});
+
 loadSettings();loadHistory();loadShtDefaults();loadSource();
 </script>
 </body>

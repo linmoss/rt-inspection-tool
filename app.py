@@ -25,6 +25,8 @@ from openpyxl.utils.cell import range_boundaries
 
 import features
 import sht3503
+import pkg_data
+import pressure_package
 
 # 后台任务进度：task_id -> {state, pct, msg, result, error}
 TASKS = {}
@@ -513,6 +515,8 @@ def api_capabilities():
             "/api/gens", "/api/report-options", "/api/weld-record", "/api/reports",
             "/api/sht-generate", "/api/history", "/api/download/<name>",
             "/welder-qual", "/api/weld-qual-data",
+            "/api/pkg/tables", "/api/pkg/tables/<table>", "/api/pkg/import-reference",
+            "/api/pkg/generate", "/api/pkg/packages",
         ],
     )
 
@@ -1244,7 +1248,129 @@ def api_download(name):
     return send_file(p, as_attachment=True, download_name=name)
 
 
+# ------------------------- 试压包资料生成 -------------------------
+
+PKG_TABLES = ("pkg_ref", "line_ref", "pkg_lines")
+
+
+@app.get("/api/pkg/tables")
+def api_pkg_tables():
+    """读取三张参数表 + 生成功能清单。"""
+    return jsonify(ok=True,
+                   tables={t: pkg_data.list_table(t) for t in PKG_TABLES},
+                   kinds=[{"key": k, "label": v} for k, v in pressure_package.KIND_LABELS.items()])
+
+
+@app.post("/api/pkg/tables/<table>")
+def api_pkg_table_save(table):
+    """保存参数表：整表替换（前端表格编辑后一次性提交）。"""
+    if table not in PKG_TABLES:
+        return jsonify(ok=False, error="未知表"), 400
+    data = request.get_json(force=True) or {}
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return jsonify(ok=False, error="rows 必须是数组"), 400
+    try:
+        pkg_data.upsert(table, rows)
+        return jsonify(ok=True, rows=pkg_data.list_table(table))
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+
+
+@app.post("/api/pkg/import-reference")
+def api_pkg_import_reference():
+    """从宏的「参考数据」xlsx 导入试压包/管线/弹簧参数。"""
+    import openpyxl as _oxl
+    path = (request.get_json(force=True) or {}).get("path", "")
+    if not path or not os.path.isfile(path):
+        return jsonify(ok=False, error="文件不存在"), 400
+    try:
+        wb = _oxl.load_workbook(path, data_only=True, read_only=True)
+        ws = wb["参考数据"] if "参考数据" in wb.sheetnames else wb.active
+        def cv(r, c):
+            v = ws.cell(r, c).value
+            return str(v).strip() if v is not None else ""
+        pkg_rows, line_rows, spring_rows = [], [], []
+        r = 3
+        while cv(r, 1):
+            pkg_rows.append({"pkg_no": cv(r,1), "sys_no": cv(r,2), "sys_name": cv(r,3),
+                             "design_temp": cv(r,4), "design_press": cv(r,5), "medium": cv(r,6),
+                             "test_press": cv(r,7), "blow": cv(r,8), "clean": cv(r,9),
+                             "pkg_type": cv(r,10)})
+            r += 1
+        r = 3
+        while cv(r, 13):
+            line_rows.append({"line_no": cv(r,13), "design_temp": cv(r,14), "design_press": cv(r,15),
+                              "line_level": cv(r,16), "rt_ratio": cv(r,17), "material": cv(r,18),
+                              "op_medium": cv(r,19), "leak_test": cv(r,20), "pid_no": cv(r,21)})
+            r += 1
+        r = 3
+        while cv(r, 24):
+            spring_rows.append({"pkg_no": cv(r,24), "line_no": cv(r,25), "spring_no": cv(r,26),
+                                "structure": cv(r,27), "load_design": cv(r,28),
+                                "load_install": cv(r,29), "v_disp": cv(r,30), "h_disp": cv(r,31)})
+            r += 1
+        wb.close()
+        pkg_data.upsert("pkg_ref", pkg_rows)
+        pkg_data.upsert("line_ref", line_rows)
+        # 弹簧数据存到 springs 表
+        import sqlite3 as _sq
+        with _sq.connect(DB_PATH) as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS springs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, pkg_no TEXT, line_no TEXT,
+                spring_no TEXT, structure TEXT, load_design TEXT,
+                load_install TEXT, v_disp TEXT, h_disp TEXT)""")
+            conn.execute("DELETE FROM springs")
+            for x in spring_rows:
+                conn.execute("INSERT INTO springs(pkg_no,line_no,spring_no,structure,load_design,load_install,v_disp,h_disp) VALUES(?,?,?,?,?,?,?,?)",
+                             tuple(x.get(k, "") for k in ("pkg_no","line_no","spring_no","structure","load_design","load_install","v_disp","h_disp")))
+        return jsonify(ok=True, pkg=len(pkg_rows), lines=len(line_rows), springs=len(spring_rows))
+    except Exception as e:
+        return jsonify(ok=False, error=f"{type(e).__name__}: {e}"), 500
+
+
+@app.post("/api/pkg/generate")
+def api_pkg_generate():
+    """生成试压包资料（异步任务）。"""
+    data = request.get_json(force=True) or {}
+    pkg_nos = [x for x in (data.get("pkgs") or []) if str(x).strip()]
+    if not pkg_nos:
+        return jsonify(ok=False, error="请选择试压包"), 400
+    kinds = data.get("kinds") or None
+    want_pdf = data.get("pdf", True) is not False
+    export_pdf = None
+    if want_pdf:
+        export_pdf = lambda src, dst: features.export_pdf_fast(Path(src), Path(dst))
+    def task(prog):
+        with db() as conn:
+            settings = {k: v for k, v in conn.execute("SELECT key,value FROM settings")}
+        return pressure_package.generate_package(
+            pkg_nos, kinds, settings, OUTPUT_DIR, want_pdf=want_pdf,
+            export_pdf=export_pdf, prog=prog)
+    if data.get("sync"):
+        try:
+            return jsonify(task(lambda p, m=None: None))
+        except Exception as e:
+            return jsonify(ok=False, error=f"{type(e).__name__}: {e}"), 500
+    tid = start_task(task)
+    return jsonify(ok=True, task=tid)
+
+
+@app.get("/api/pkg/packages")
+def api_pkg_packages():
+    """列出已生成的试压包文件夹及文件。"""
+    result = []
+    for d in sorted(OUTPUT_DIR.glob("试压包-*")):
+        if d.is_dir():
+            files = [f.name for f in sorted(d.iterdir()) if f.is_file()]
+            result.append({"name": d.name, "files": files})
+    for d in (OUTPUT_DIR / "检测委托单", OUTPUT_DIR / "热处理委托单"):
+        pass
+    return jsonify(ok=True, packages=result)
+
+
 init_db()
+pressure_package.configure(base=APP_DIR, output_dir=OUTPUT_DIR, db_path=DB_PATH)
 
 if __name__ == "__main__":
     # 本地默认 127.0.0.1；服务器部署设置 RT_TOOL_HOST=0.0.0.0 即可对外开放。
