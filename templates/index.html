@@ -55,8 +55,7 @@ a{color:var(--accent2);text-decoration:none}
   <button data-tab="generate">RT委托单</button>
   <button data-tab="weldrec">焊接记录</button>
   <button data-tab="welderqual" style="color:#1d4ed8">焊工资质</button>
-  <button data-tab="sht3503">3503标准表</button>
-  <button data-tab="pkg" style="color:#1d4ed8">试压包资料</button>
+  <button data-tab="pkg" style="color:#1d4ed8">3503交工资料</button>
   <button data-tab="history">历史记录</button>
 </nav>
 <main>
@@ -143,51 +142,10 @@ a{color:var(--accent2);text-decoration:none}
   <div id="weldRecMsg"></div>
 </section>
 
-<section id="tab-sht3503" class="card hidden">
-  <h2>SH/T 3503 标准表</h2>
-  <p style="color:var(--muted)">按管线号生成四张标准交工表：<b>J412-1/2 管道无损检测结果汇总表</b>、<b>J413-1/2 管道无损检测数量统计表</b>。每条管线各出一套，PDF + Word 同时生成，纯代码秒级。</p>
-  <div class="report-pick" data-key="lines" style="border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:10px">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-      <b style="min-width:130px">管线号</b>
-      <span style="color:var(--muted);font-size:12px">从台账选择或手输，多个用逗号分隔</span>
-    </div>
-    <div class="row" style="margin:0">
-      <select id="shtLineSel" multiple size="5" style="min-width:260px;height:auto"><option disabled>加载中…</option></select>
-      <input type="text" id="shtLineTxt" placeholder="或手输管线号">
-      <button type="button" class="ghost" id="btnShtAdd">加入</button>
-      <div id="shtPickedTags" style="flex:1;min-height:32px"></div>
-    </div>
-  </div>
-  <div style="border:1px solid var(--line);border-radius:6px;padding:12px;margin-top:10px">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-      <b>表头信息</b>
-      <span style="color:var(--muted);font-size:12px">填写后自动写入表格对应栏位，可留空</span>
-    </div>
-    <div class="row" style="margin:0 0 8px;align-items:center">
-      <label style="min-width:110px">单位工程名称</label>
-      <input type="text" id="shtUnit" placeholder="留空则用设置默认值" style="flex:1;min-width:200px">
-      <label style="min-width:80px">监理单位</label>
-      <input type="text" id="shtSupervisor" placeholder="监理单位" style="flex:1;min-width:160px">
-    </div>
-    <div class="row" style="margin:0 0 8px;align-items:center">
-      <label style="min-width:110px">施工单位</label>
-      <input type="text" id="shtBuilder" placeholder="施工单位" style="flex:1;min-width:200px">
-      <label style="min-width:80px">管道级别</label>
-      <input type="text" id="shtLevel" placeholder="管道级别" style="flex:1;min-width:160px">
-    </div>
-    <div class="row" style="margin:0;align-items:center">
-      <label style="min-width:110px">区号</label>
-      <input type="text" id="shtArea" placeholder="区号" style="flex:1;min-width:200px">
-      <label style="min-width:80px">检测类别号</label>
-      <input type="text" id="shtCategory" placeholder="检测类别号" style="flex:1;min-width:160px">
-    </div>
-  </div>
-  <div class="row" style="margin-top:16px"><button class="act" id="btnSht">生成四张标准表</button><button class="ghost" id="btnShtClear">清空</button><label style="display:flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="shtPdf" checked> 同时导出 PDF<span style="color:var(--muted);font-size:12px">（只出 Word 更快）</span></label></div>
-  <div id="shtMsg"></div>
-</section>
+
 
 <section id="tab-pkg" class="card hidden">
-  <h2>试压包资料生成</h2>
+  <h2>SH/T 3503 交工资料（按试压包一键生成）</h2>
   <p style="color:var(--muted)">从宏程序移植的整套交工资料。试压包编号/页码通过「试压包-管线对照表」关联你的焊缝台账；资料表模板取自原宏。生成结果保存到 output/试压包-&lt;编号&gt;/ 目录。</p>
 
   <details open style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
@@ -214,6 +172,16 @@ a{color:var(--accent2);text-decoration:none}
     <div class="row" style="align-items:flex-start;margin:10px 0">
       <label style="min-width:90px">生成资料</label>
       <div id="pkgKindList" style="flex:1;display:flex;flex-wrap:wrap;gap:8px 16px"></div>
+    </div>
+    <div class="row" style="margin:10px 0;align-items:flex-start">
+      <label style="min-width:90px">保存文件夹</label>
+      <input type="text" id="pkgOutDir" placeholder="留空则存到软件 output 目录" style="flex:1;min-width:260px">
+      <button class="ghost" id="btnBrowseOut">浏览…</button>
+      <button class="ghost" id="btnOutDefault">默认</button>
+    </div>
+    <div id="pkgBrowseBox" style="display:none;border:1px solid var(--line);border-radius:6px;padding:10px;margin:8px 0">
+      <div class="row" style="margin-bottom:8px"><button class="ghost" id="btnBrowseUp">↑ 上级</button><span id="pkgBrowsePath" style="color:var(--muted);font-size:12px;flex:1"></span></div>
+      <div id="pkgBrowseList" style="max-height:180px;overflow:auto"></div>
     </div>
     <div class="row" style="margin-top:12px">
       <button class="act" id="btnPkgGenerate">生成选中资料</button>
@@ -255,7 +223,6 @@ $$('nav button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='ledger') loadWelds();
   if(b.dataset.tab==='generate') loadCodes();
   if(b.dataset.tab==='weldrec') loadGens();
-  if(b.dataset.tab==='sht3503') loadShtOptions();
   if(b.dataset.tab==='pkg') loadPkgData();
   if(b.dataset.tab==='history') loadHistory();
 });
@@ -448,87 +415,9 @@ $('#btnWeldRec').onclick=async()=>{
     msg($('#weldRecMsg'),resultLinks(r));loadHistory();
   }catch(e){msg($('#weldRecMsg'),'生成失败：'+e.message,true)}
 };
-// ---------- SH/T 3503 标准表 ----------
-let shtOpts={lines:[]};
-function renderShtTags(){
-  const picked=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
-  $('#shtPickedTags').innerHTML=picked.map(v=>`<span class="tag" data-v="${v}" style="cursor:pointer;margin:2px" title="点击移除">${v} ✕</span>`).join('');
-  [...$('#shtPickedTags').children].forEach(t=>t.onclick=()=>{t.remove();syncShtSel()});
-}
-function syncShtSel(){
-  const picked=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
-  [...$('#shtLineSel').options].forEach(o=>o.selected=picked.includes(o.value));
-}
-function addShtLines(vals){
-  const exist=new Set([...$('#shtPickedTags').children].map(x=>x.dataset.v));
-  vals.forEach(v=>{
-    if(v&&!exist.has(v)){
-      const sp=document.createElement('span');sp.className='tag';sp.dataset.v=v;
-      sp.textContent=v+' ✕';sp.style.cssText='cursor:pointer;margin:2px';sp.title='点击移除';
-      sp.onclick=()=>{sp.remove();syncShtSel()};
-      $('#shtPickedTags').appendChild(sp);
-    }
-  });
-  syncShtSel();
-}
-async function loadShtOptions(){
-  shtOpts=await fetch('/api/report-options').then(x=>x.json());
-  $('#shtLineSel').innerHTML=(shtOpts.lines||[]).map(o=>`<option value="${o}">${o}</option>`).join('')||'<option disabled>暂无数据，请先导入</option>';
-}
-$('#btnShtAdd').onclick=()=>{
-  const vals=[...$('#shtLineSel').selectedOptions].map(o=>o.value);
-  $('#shtLineTxt').value.split(/[,，\s]+/).forEach(v=>vals.push(v.trim()));
-  addShtLines(vals);
-  $('#shtLineTxt').value='';
-};
-$('#shtLineSel').onchange=()=>{
-  addShtLines([...$('#shtLineSel').selectedOptions].map(o=>o.value));
-};
-$('#btnShtClear').onclick=()=>{$('#shtPickedTags').innerHTML='';syncShtSel()};
-$('#btnSht').onclick=async()=>{
-  msg($('#shtMsg'),'');
-  const lines=[...$('#shtPickedTags').children].map(x=>x.dataset.v);
-  if(!lines.length){msg($('#shtMsg'),'请先选择或输入管线号',true);return}
-  const t0=performance.now();
-  try{
-    const payload={lines,
-      unit:$('#shtUnit').value.trim(),
-      supervisor:$('#shtSupervisor').value.trim(),
-      builder:$('#shtBuilder').value.trim(),
-      level:$('#shtLevel').value.trim(),
-      area:$('#shtArea').value.trim(),
-      category:$('#shtCategory').value.trim(),
-      pdf:$('#shtPdf').checked};
-    const r0=await fetch('/api/sht-generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(x=>x.json());
-    if(!r0.ok) throw new Error(r0.error);
-    const r=await pollTask(r0.task,'SH/T 3503 标准表生成');
-    const secs=((performance.now()-t0)/1000).toFixed(1);
-    let s=`<b style="color:var(--accent)">✅ 生成完成，用时 ${secs} 秒</b><br>`;
-    const label={'J412-1':'检测结果汇总表','J412-2':'检测结果汇总表（续）','J413-1':'检测数量统计表','J413-2':'检测数量统计表（续）'};
-    r.groups.forEach(g=>{
-      s+=`<div style="border:1px solid var(--line);border-radius:6px;padding:10px;margin:10px 0">
-        <b>${g.line}</b> · ${g.count} 道焊口<br>`;
-      ['J412-1','J412-2','J413-1','J413-2'].forEach(k=>{
-        const f=g.files[k], d=g.files[k+'-doc'];
-        const links=[];
-        if(d) links.push(`<a href="${apiUrl('/api/download/'+d)}">Word</a>`);
-        if(f) links.push(`<a href="${apiUrl('/api/download/'+f)}">PDF</a>`);
-        s+=`${label[k]}：${links.join(' ｜ ')}<br>`;
-      });
-      s+=`</div>`;
-    });
-    msg($('#shtMsg'),s);loadHistory();
-  }catch(e){msg($('#shtMsg'),'生成失败：'+e.message,true)}
-};
 
-async function loadShtDefaults(){
-  const r=await fetch('/api/settings').then(x=>x.json());
-  const m={}; (r.settings||[]).forEach(s=>m[s.key]=s.value||'');
-  const map={shtUnit:'pipe',shtSupervisor:'supervisor',shtBuilder:'builder',
-    shtLevel:'level',shtArea:'area',shtCategory:'category'};
-  for(const id in map){const el=$('#'+id); if(el && !el.value && m[map[id]]) el.value=m[map[id]];}
-}
-// ---------- 试压包资料 ----------
+
+// ---------- 3503 交工资料（统一入口） ----------
 const PKG_TABLE_META={
   pkg_ref:{label:'试压包参数',cols:['pkg_no','sys_no','sys_name','design_temp','design_press','medium','test_press','blow','clean','pkg_type']},
   line_ref:{label:'管线设计参数',cols:['line_no','design_temp','design_press','line_level','rt_ratio','material','op_medium','leak_test','pid_no']},
@@ -567,12 +456,10 @@ async function loadPkgData(){
     const r=await fetch('/api/pkg/tables').then(x=>x.json());
     pkgState.tables=r.tables; pkgState.kinds=r.kinds||[];
     renderPkgTables();
-    // 试压包复选
     const pkgs=(r.tables.pkg_ref||[]).map(x=>x.pkg_no).filter(Boolean);
     $('#pkgCheckList').innerHTML=pkgs.length
       ? pkgs.map((p,i)=>`<label><input type="checkbox" class="pkgCheck" value="${escHtml(p)}" ${i===0?'checked':''}> ${escHtml(p)}</label>`).join('')
       : '<span style="color:var(--muted)">尚无试压包参数，请先导入参考数据或手工添加</span>';
-    // 资料类型复选（默认全选）
     $('#pkgKindList').innerHTML=pkgState.kinds.map(k=>`<label><input type="checkbox" class="kindCheck" value="${k.key}" checked> ${escHtml(k.label)}</label>`).join('');
   }catch(e){msg($('#pkgMsg'),'加载失败：'+e.message,true)}
 }
@@ -612,20 +499,44 @@ $('#btnPkgGenerate')&&($('#btnPkgGenerate').onclick=async()=>{
   if(!kinds.length){msg($('#pkgMsg'),'请至少选择一种资料',true);return}
   try{
     const r0=await fetch('/api/pkg/generate',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({pkgs,kinds,pdf:$('#pkgPdf').checked})}).then(x=>x.json());
+      body:JSON.stringify({pkgs,kinds,pdf:$('#pkgPdf').checked,out_dir:$('#pkgOutDir').value.trim()})}).then(x=>x.json());
     if(!r0.ok)throw new Error(r0.error);
-    const r=await pollTask(r0.task,'试压包资料生成');
+    const r=await pollTask(r0.task,'3503 交工资料生成');
     let s='';
     (r.packages||[]).forEach(p=>{
+      const dir=(p.files&&p.files[0]&&p.files[0].xlsx)||'';
       s+=`<b>${escHtml(p.pkg)}</b> · ${p.welds} 道焊口 · 生成 ${p.files.length} 份资料<br>`;
       if(p.skipped&&p.skipped.length) s+=`<span style="color:var(--muted);font-size:12px">跳过：${p.skipped.map(escHtml).join('；')}</span><br>`;
     });
-    s+=`<a href="${apiUrl('/api/pkg/packages')}" target="_blank">查看生成文件列表</a>`;
+    if($('#pkgOutDir').value.trim()) s+=`<span style="color:var(--muted);font-size:12px">保存位置：${escHtml($('#pkgOutDir').value.trim())}</span><br>`;
     msg($('#pkgMsg'),'生成完成'); $('#pkgResult').innerHTML=s;
   }catch(e){msg($('#pkgMsg'),'生成失败：'+e.message,true)}
 });
 
-loadSettings();loadHistory();loadShtDefaults();loadSource();
+// ---------- 保存文件夹浏览 ----------
+let pkgBrowseCur='';
+async function pkgBrowse(path){
+  try{
+    const r=await fetch('/api/pkg/browse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:path||''})}).then(x=>x.json());
+    if(!r.ok)throw new Error(r.error);
+    pkgBrowseCur=r.path||'';
+    $('#pkgBrowsePath').textContent=r.path||'（计算机）';
+    $('#pkgBrowseList').innerHTML=(r.dirs||[]).map(d=>`<div class="pkg-browse-item" data-p="${escHtml(d)}" style="padding:4px 8px;cursor:pointer;border-bottom:1px solid var(--line)">📁 ${escHtml(d)}</div>`).join('')||'<span style="color:var(--muted)">无子目录</span>';
+    $('#pkgBrowseList').querySelectorAll('.pkg-browse-item').forEach(el=>el.onclick=()=>{
+      $('#pkgOutDir').value=el.dataset.p; pkgBrowse(el.dataset.p);
+    });
+    $('#btnBrowseUp').dataset.parent=r.parent||'';
+  }catch(e){msg($('#pkgMsg'),'浏览失败：'+e.message,true)}
+}
+$('#btnBrowseOut')&&($('#btnBrowseOut').onclick=()=>{
+  const box=$('#pkgBrowseBox');
+  box.style.display=box.style.display==='none'?'block':'none';
+  if(box.style.display==='block') pkgBrowse($('#pkgOutDir').value.trim());
+});
+$('#btnBrowseUp')&&($('#btnBrowseUp').onclick=()=>pkgBrowse($('#btnBrowseUp').dataset.parent||''));
+$('#btnOutDefault')&&($('#btnOutDefault').onclick=()=>{$('#pkgOutDir').value='';msg($('#pkgMsg'),'已恢复默认保存目录')});
+
+loadSettings();loadHistory();loadSource();
 </script>
 </body>
 </html>

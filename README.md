@@ -117,6 +117,7 @@ dist/RT探伤委托单生成工具.exe   免安装可执行程序
 | `GET` | `/api/pkg/tables` |
 | `POST` | `/api/pkg/tables/<table>` |
 | `POST` | `/api/pkg/import-reference` |
+| `POST` | `/api/pkg/browse` |
 | `POST` | `/api/pkg/generate` |
 | `GET` | `/api/pkg/packages` |
 

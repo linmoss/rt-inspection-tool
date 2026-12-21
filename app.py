@@ -516,7 +516,7 @@ def api_capabilities():
             "/api/sht-generate", "/api/history", "/api/download/<name>",
             "/welder-qual", "/api/weld-qual-data",
             "/api/pkg/tables", "/api/pkg/tables/<table>", "/api/pkg/import-reference",
-            "/api/pkg/generate", "/api/pkg/packages",
+            "/api/pkg/generate", "/api/pkg/packages", "/api/pkg/browse",
         ],
     )
 
@@ -1329,15 +1329,62 @@ def api_pkg_import_reference():
         return jsonify(ok=False, error=f"{type(e).__name__}: {e}"), 500
 
 
+@app.post("/api/pkg/browse")
+def api_pkg_browse():
+    """浏览本机目录（供「选择保存文件夹」用）。只返回子目录，不碰文件。"""
+    data = request.get_json(force=True) or {}
+    raw = (data.get("path") or "").strip()
+    if not raw:
+        # 根部：返回系统盘符 + 用户目录 + 默认 output
+        roots = []
+        for d in Path("/").iterdir() if os.name != "nt" else [Path(f"{c}:\\") for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]:
+            try:
+                if d.exists():
+                    roots.append(str(d))
+            except OSError:
+                pass
+        return jsonify(ok=True, path="", parent=None,
+                       dirs=roots[:8], current=str(OUTPUT_DIR))
+    p = Path(raw).expanduser()
+    try:
+        if not p.exists() or not p.is_dir():
+            return jsonify(ok=False, error="目录不存在"), 400
+        dirs = []
+        for c in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if c.is_dir():
+                try:
+                    dirs.append(str(c))
+                except OSError:
+                    pass
+        parent = str(p.parent) if p.parent != p else None
+        return jsonify(ok=True, path=str(p), parent=parent, dirs=dirs)
+    except PermissionError:
+        return jsonify(ok=False, error="无权限访问该目录"), 403
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 400
+
+
 @app.post("/api/pkg/generate")
 def api_pkg_generate():
-    """生成试压包资料（异步任务）。"""
+    """生成试压包资料（异步任务）。可指定保存文件夹 out_dir。"""
     data = request.get_json(force=True) or {}
     pkg_nos = [x for x in (data.get("pkgs") or []) if str(x).strip()]
     if not pkg_nos:
         return jsonify(ok=False, error="请选择试压包"), 400
     kinds = data.get("kinds") or None
     want_pdf = data.get("pdf", True) is not False
+    # 保存文件夹：默认 output；可自定义（会校验可写）
+    out_dir = OUTPUT_DIR
+    custom = (data.get("out_dir") or "").strip()
+    if custom:
+        out_dir = Path(custom).expanduser()
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            test = out_dir / ".write_test"
+            test.write_text("ok", encoding="utf-8")
+            test.unlink()
+        except Exception as e:
+            return jsonify(ok=False, error=f"保存文件夹不可写：{e}"), 400
     export_pdf = None
     if want_pdf:
         export_pdf = lambda src, dst: features.export_pdf_fast(Path(src), Path(dst))
@@ -1345,7 +1392,7 @@ def api_pkg_generate():
         with db() as conn:
             settings = {k: v for k, v in conn.execute("SELECT key,value FROM settings")}
         return pressure_package.generate_package(
-            pkg_nos, kinds, settings, OUTPUT_DIR, want_pdf=want_pdf,
+            pkg_nos, kinds, settings, out_dir, want_pdf=want_pdf,
             export_pdf=export_pdf, prog=prog)
     if data.get("sync"):
         try:
