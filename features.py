@@ -19,6 +19,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.page import PageMargins
 
 import sys as _sys
@@ -131,17 +132,50 @@ def set_cell(ws, row, col, value):
     c.value = value
 
 
+def _add_merge_fast(ws, min_row, min_col, max_row, max_col):
+    """直接登记合并区，跳过 ws.merge_cells() 的边框重算（_clean_merge_range）。"""
+    ws.merged_cells.ranges.add(
+        CellRange(min_col=min_col, min_row=min_row,
+                  max_col=max_col, max_row=max_row)
+    )
+
+
+def fast_copy_sheet(wb, template, title):
+    """快速克隆模板页，结果与 wb.copy_worksheet() 等价但快一个数量级。
+
+    openpyxl 的 copy_worksheet 会对每个合并区调用 MergedCellRange._get_borders()
+    重算边框（约 0.2s/页，356 页超过 70s）。这里直接复制单元格样式与合并区坐标。
+    """
+    ws = wb.create_sheet(title=title)
+    for (r, c), cell in template._cells.items():
+        if isinstance(cell, MergedCell):
+            nc = MergedCell(ws, row=r, column=c)
+        else:
+            nc = ws.cell(row=r, column=c, value=cell.value)
+        if cell.has_style:
+            nc._style = copy.copy(cell._style)
+    for k, dim in template.row_dimensions.items():
+        ws.row_dimensions[k] = copy.copy(dim)
+    for k, dim in template.column_dimensions.items():
+        ws.column_dimensions[k] = copy.copy(dim)
+    for attr in ("sheet_format", "sheet_properties", "page_margins",
+                 "page_setup", "print_options"):
+        setattr(ws, attr, copy.copy(getattr(template, attr)))
+    for r in template.merged_cells.ranges:
+        _add_merge_fast(ws, r.min_row, r.min_col, r.max_row, r.max_col)
+    return ws
+
+
 def copy_row_block(ws, src_start, src_end, dst_start):
-    """整块复制若干行（值+样式+行高+合并），用于续表超过一页时追加新页。"""
+    """整块复制若干行（值+样式+行高+合并），用于续表超过一页时追加新页。
+
+    目标块始终在模板块下方，不改动源块，也不做无谓的 unmerge/merge 往返
+    （旧版每加一页都要把 20 个合并区解掉再合回去，几百页时非常慢）。
+    """
     n = src_end - src_start + 1
     shift = dst_start - src_start
-    merges = [str(r) for r in ws.merged_cells.ranges
+    merges = [r for r in ws.merged_cells.ranges
               if r.min_row >= src_start and r.max_row <= src_end]
-    for m in merges:
-        try:
-            ws.unmerge_cells(m)
-        except Exception:
-            pass
     for i in range(n):
         sr, dr = src_start + i, dst_start + i
         for col in range(1, ws.max_column + 1):
@@ -150,15 +184,9 @@ def copy_row_block(ws, src_start, src_end, dst_start):
             if s.has_style:
                 d._style = copy.copy(s._style)
         ws.row_dimensions[dr].height = ws.row_dimensions[sr].height
-    for m in merges:
-        try:
-            ws.merge_cells(m)
-            from openpyxl.utils.cell import range_boundaries
-            c1, r1, c2, r2 = range_boundaries(m)
-            ws.merge_cells(start_row=r1 + shift, start_column=c1,
-                           end_row=r2 + shift, end_column=c2)
-        except Exception:
-            pass
+    for r in merges:
+        _add_merge_fast(ws, r.min_row + shift, r.min_col,
+                        r.max_row + shift, r.max_col)
 
 
 def fill_project_head(ws, row, project, unit):
@@ -187,16 +215,41 @@ WELD_MAP = {1: 1, 2: 7, 3: 16, 4: 10, 6: 12, 7: 19, 8: 20, 10: 21, 12: 29, 13: 1
 # 目标列: 源列  1管线号平面图号? VBA: A<-D(4); 这里按 VBA 逐项列在下方
 
 
+# 用户精简数据库 AC(29) 是「检测方法」而非「实际预热温度」。双重兜底：
+# 导入端已按表头清空 c29，这里再拦一次已知检测方法值，兼容旧库残留数据。
+_DETECT_METHODS = {"RT", "UT", "MT", "PT", "TOFD", "目视", "射线", "超声", "磁粉", "渗透", "外观"}
+
+
+def _preheat_of(d):
+    v = s(d.get(29))
+    return "" if v.upper() in _DETECT_METHODS else v
+
+
 def _fill_weld_sheet(ws, rows, cfg, progress=None, prog_lo=0.3, prog_hi=0.8):
     """把一条管线的焊口填入一个工作表（复用模板页结构）。返回页数。
 
+    rows: 已解析的单元格字典列表（列号 -> 文本），避免逐格反复 json.loads。
     progress 回调参数为 0..1；prog_lo/prog_hi 用于多 sheet 时分配进度区间。
     """
     # 工程名称/单位工程名称按设置生成（第一页 K1/K2，续表页 K23/K24…）
     fill_project_head(ws, 1, cfg.get("project", ""), cfg.get("pipe", ""))
 
-    def group_of(w):
-        return get_col(w, 5) or get_col(w, 4)
+    # 合并单元格查找表：一次建好，避免每次写单元格都线性扫描 ws.merged_cells.ranges
+    merge_map = {}
+    for rng in ws.merged_cells.ranges:
+        for rr in range(rng.min_row, rng.max_row + 1):
+            for cc in range(rng.min_col, rng.max_col + 1):
+                merge_map[(rr, cc)] = (rng.min_row, rng.min_col)
+
+    def put(row, col, value):
+        cell = ws.cell(row, col)
+        if isinstance(cell, MergedCell):
+            rr, cc = merge_map.get((row, col), (row, col))
+            cell = ws.cell(rr, cc)
+        cell.value = value
+
+    def group_of(d):
+        return s(d.get(5)) or s(d.get(4))
 
     # 每页容量：首页 11，续表 15；按「管线号+等级」分组换页
     page_rows = []
@@ -212,7 +265,6 @@ def _fill_weld_sheet(ws, rows, cfg, progress=None, prog_lo=0.3, prog_hi=0.8):
     if cur:
         page_rows.append(cur)
 
-    c = get_col
     # 先把所有续表块从"干净的"模板块 23-43 一次性复制好，再逐页填数据。
     for pi in range(2, len(page_rows)):
         copy_row_block(ws, 23, 43, 23 + (pi - 1) * 21)
@@ -227,24 +279,24 @@ def _fill_weld_sheet(ws, rows, cfg, progress=None, prog_lo=0.3, prog_hi=0.8):
             fill_project_head(ws, base, cfg.get("project", ""), cfg.get("pipe", ""))
             head_row = base + 1      # 平面图号 N24 = 23+1
 
-        for j, w in enumerate(page):
+        for j, d in enumerate(page):
             a = start_row + j
-            set_cell(ws, a, 1, c(w, 4))      # 管线号
-            set_cell(ws, a, 2, c(w, 7))      # 焊口号
-            set_cell(ws, a, 3, c(w, 16))     # 焊工号
-            set_cell(ws, a, 4, c(w, 10))     # 规格
-            set_cell(ws, a, 6, c(w, 12))     # 材质
-            set_cell(ws, a, 7, c(w, 19))     # 位置
-            set_cell(ws, a, 8, c(w, 20))     # 方法
-            set_cell(ws, a, 10, c(w, 21))    # 焊材
-            set_cell(ws, a, 12, c(w, 29))    # 预热
-            date_raw = c(w, 18)
+            put(a, 1, s(d.get(4)))       # 管线号
+            put(a, 2, s(d.get(7)))       # 焊口号
+            put(a, 3, s(d.get(16)))      # 焊工号
+            put(a, 4, s(d.get(10)))      # 规格
+            put(a, 6, s(d.get(12)))      # 材质
+            put(a, 7, s(d.get(19)))      # 位置
+            put(a, 8, s(d.get(20)))      # 方法
+            put(a, 10, s(d.get(21)))     # 焊材
+            put(a, 12, _preheat_of(d))   # 实际预热温度℃
+            date_raw = s(d.get(18))
             if "T" in date_raw:
                 date_raw = date_raw.split("T")[0].replace("-", "/")
-            set_cell(ws, a, 13, date_raw)
-            if c(w, 15).upper() == "Y":
-                set_cell(ws, a, 15, c(w, 43))
-            set_cell(ws, head_row, 14, c(w, 1))  # 平面图号
+            put(a, 13, date_raw)
+            if s(d.get(15)).upper() == "Y":
+                put(a, 15, s(d.get(43)))
+            put(head_row, 14, s(d.get(1)))  # 平面图号
         if progress:
             progress(prog_lo + (prog_hi - prog_lo) * (pi + 1) / len(page_rows))
 
@@ -288,7 +340,7 @@ def _rename_sheet(ws, title):
 
 def build_weld_record(gen, welds, out_path: Path, progress=None, settings=None):
     """兼容旧接口：按生成号筛选焊口，单 sheet 输出。"""
-    rows = [w for w in welds if gen_no(w) == gen]
+    rows = [weld_cells(w) for w in welds if gen_no(w) == gen]
     if not rows:
         raise ValueError(f"生成号 {gen} 没有匹配的焊口")
     wb = load_workbook(WELD_REC_TPL)
@@ -308,21 +360,25 @@ def build_weld_records(lines, welds, out_path: Path, progress=None, settings=Non
     返回 sheets 明细与总焊口数。
     """
     cfg = settings or {}
-    # 数据库里出现的全部管线号（按首次出现顺序）
+    # 一次遍历完成 JSON 解析 + 按管线分组。
+    # 旧版在循环里反复 get_col(w,4)（每次都 json.loads），356 条管线 x 7046 焊口
+    # 相当于 250 万次解析，是「生成全部焊接记录」慢的主因。
+    rows_by_line = {}
     all_lines = []
     for w in welds:
-        ln = get_col(w, 4)
-        if ln and ln not in all_lines:
+        d = weld_cells(w)
+        ln = s(d.get(4))
+        if not ln:
+            continue
+        if ln not in rows_by_line:
+            rows_by_line[ln] = []
             all_lines.append(ln)
+        rows_by_line[ln].append(d)
     if not lines or "__all__" in lines:
         selected = all_lines
     else:
         wanted = set(lines)
         selected = [ln for ln in all_lines if ln in wanted]
-        # 用户手动输入、库里存在的也纳入
-        for ln in lines:
-            if ln and ln not in selected and any(get_col(w, 4) == ln for w in welds):
-                selected.append(ln)
     if not selected:
         raise ValueError("没有匹配的管线号")
 
@@ -334,7 +390,7 @@ def build_weld_records(lines, welds, out_path: Path, progress=None, settings=Non
     # 否则后续复制会把已填数据/分页符带进下一张表。
     sheets = [template]
     for _ in range(1, n):
-        sheets.append(wb.copy_worksheet(template))
+        sheets.append(fast_copy_sheet(wb, template, template.title))
 
     sheet_info = []
     total_pages = 0
@@ -344,7 +400,7 @@ def build_weld_records(lines, welds, out_path: Path, progress=None, settings=Non
         ws = sheets[idx]
         _rename_sheet(ws, line)
         final_titles.append(ws.title)
-        rows = [w for w in welds if get_col(w, 4) == line]
+        rows = rows_by_line.get(line, [])
         lo = 0.05 + 0.9 * idx / n
         hi = 0.05 + 0.9 * (idx + 1) / n
         npages = _fill_weld_sheet(ws, rows, cfg, progress=progress, prog_lo=lo, prog_hi=hi)

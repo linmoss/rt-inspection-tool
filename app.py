@@ -406,6 +406,12 @@ def read_welds(wb):
                 colmap.setdefault(CANON_HEADER[name], c)
     def col_of(n):
         return colmap.get(n, n)
+    # 预热温度防串列：原 VBA 模板 AC(29) 是「实际预热温度」，但用户精简数据库把
+    # AC(29) 用作「检测方法」（值如 RT / 目视）。若该列表头并非「实际预热温度」，
+    # c29 一律留空，避免把检测方法写进 J415-1 的「实际预热温度℃」列。
+    c29_actual = col_of(29)
+    c29_header = nz(cell_rc(header_row, c29_actual)) if header_row else ""
+    has_preheat = (not header_row) or (not c29_header) or (c29_header == "实际预热温度")
     last = last_weld_row(None, first_data_row, col_of, grid=grid)
     rows = []
     for r in range(first_data_row, last + 1):
@@ -418,6 +424,8 @@ def read_welds(wb):
         # 若 c30 空则回退到 c31，保证在 Excel 里按表头填写就能读到。
         rec["rt2"] = val(30) or val(31)
         payload = {f"c{c}": val(c) for c in range(1, 48)}
+        if not has_preheat:
+            payload["c29"] = ""
         if not payload["c30"]:
             payload["c30"] = payload["c31"]
         rec["payload"] = json.dumps(payload, ensure_ascii=False)
@@ -1455,7 +1463,28 @@ def api_pkg_packages():
     return jsonify(ok=True, packages=result)
 
 
+def sanitize_preheat_column():
+    """清理旧库残留：用户精简库 AC(29) 实为检测方法，不能当实际预热温度。"""
+    detect = {"RT", "UT", "MT", "PT", "TOFD", "目视", "射线", "超声", "磁粉", "渗透", "外观"}
+    with db() as conn:
+        rows = conn.execute("SELECT src_row, payload FROM welds").fetchall()
+        changed = []
+        for r in rows:
+            try:
+                d = json.loads(r["payload"] or "{}")
+            except Exception:
+                continue
+            v = str(d.get("c29") or "").strip()
+            if v.upper() in detect:
+                d["c29"] = ""
+                changed.append((json.dumps(d, ensure_ascii=False), r["src_row"]))
+        if changed:
+            conn.executemany("UPDATE welds SET payload=? WHERE src_row=?", changed)
+            print(f"[RT-TOOL] 已清理 {len(changed)} 条预热温度串列数据", flush=True)
+
+
 init_db()
+sanitize_preheat_column()
 pressure_package.configure(base=APP_DIR, output_dir=OUTPUT_DIR, db_path=DB_PATH)
 
 if __name__ == "__main__":
