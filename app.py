@@ -1475,7 +1475,7 @@ def sanitize_preheat_column():
             except Exception:
                 continue
             v = str(d.get("c29") or "").strip()
-            if v.upper() in detect:
+            if v.upper() in detect or v.startswith("#"):
                 d["c29"] = ""
                 changed.append((json.dumps(d, ensure_ascii=False), r["src_row"]))
         if changed:

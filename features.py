@@ -222,7 +222,7 @@ _DETECT_METHODS = {"RT", "UT", "MT", "PT", "TOFD", "目视", "射线", "超声",
 
 def _preheat_of(d):
     v = s(d.get(29))
-    return "" if v.upper() in _DETECT_METHODS else v
+    return "" if (v.upper() in _DETECT_METHODS or v.startswith("#")) else v
 
 
 def _fill_weld_sheet(ws, rows, cfg, progress=None, prog_lo=0.3, prog_hi=0.8):
