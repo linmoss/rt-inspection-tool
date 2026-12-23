@@ -90,22 +90,21 @@ def gen_j414(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     wb, ws = pp.tpl("j414")
     setv(ws, "G1", "工程名称：" + s(cfg.get("project")))
     setv(ws, "G2", "单位工程名称：" + s(cfg.get("unit")))
-    pages = max(1, (len(lines) + 21) // 22)
+    # 与 VBA 宏一致：一页双栏各 22 条（共 44 条），超过才复制下一页 28 行块
+    pages = max(1, (len(lines) + 43) // 44)
     for p in range(1, pages):
         copy_block(ws, 1, 28, 28 * p)
     for i, ln in enumerate(lines):
-        page = i // 22
-        pos = i % 22
-        row = 4 + pos + 28 * page
-        if page % 2 == 0:
+        page, pos = i // 44, i % 44
+        row = 4 + (pos if pos < 22 else pos - 22) + 28 * page
+        if pos < 22:
             setv(ws, f"A{row}", i + 1)
             setv(ws, f"B{row}", ln)
             setv(ws, f"C{row}", pkg["pkg_no"])
         else:
-            r2 = 4 + pos
-            setv(ws, f"E{r2}", i + 1)
-            setv(ws, f"F{r2}", ln)
-            setv(ws, f"H{r2}", pkg["pkg_no"])
+            setv(ws, f"E{row}", i + 1)
+            setv(ws, f"F{row}", ln)
+            setv(ws, f"H{row}", pkg["pkg_no"])
     return pp.save_out(wb, "j414", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
 
 
@@ -141,13 +140,14 @@ def gen_j4062(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     ambient = f"{s(cfg.get('ambient_temp'))}℃" if s(cfg.get("ambient_temp")) else "/"
     for i, sn in enumerate(lines):
         page = i // 19
-        row = 6 + (i % 19) + 13 * page
-        base = re.sub(r"-\d\d$", "", sn)
+        row = 6 + (i % 19) + 31 * page
+        base = re.sub(r"-\d+$", "", sn)
         lr = pkg_data.get_line(base)
         if page > 0 and (i % 19) == 0:
             copy_block(ws, 1, 31, 31 * page)
         setv(ws, f"A{row}", sn)
-        setv(ws, f"C{row}", "/" if visual else s(pkg.get("design_press")))
+        # 设计压力优先管线级（AP 列之外的 AQ 管线设计压力），再回退试压包级
+        setv(ws, f"C{row}", "/" if visual else (s(lr.get("design_press")) or s(pkg.get("design_press"))))
         setv(ws, f"D{row}", s(lr.get("design_temp")) or "/")
         setv(ws, f"E{row}", "/" if visual else ambient)
         setv(ws, f"F{row}", "/" if visual else s(pkg.get("medium")))
@@ -200,20 +200,43 @@ def gen_j415(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
 
 
 def gen_g402(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
-    """焊接接头报检检查记录：J415 字段 + 检测方法/比例。"""
+    """焊接接头报检检查记录：按 VBA 宏 G402 列位逐列填入。"""
     wb, ws = pp.tpl("g402")
-    setv(ws, "G1", "工程名称：" + s(cfg.get("project")))
-    setv(ws, "G2", "单位工程名称：" + s(cfg.get("unit")))
+    setv(ws, "K1", "工程名称：" + s(cfg.get("project")))
+    setv(ws, "K2", "单位工程名称：" + s(cfg.get("unit")))
+    # 宏表头：C3 系统编号、F3 无损检测方法、L3 报检数量、N3 检测比例
+    setv(ws, "C3", s(pkg.get("sys_no")))
+    setv(ws, "L3", f"{len(welds)}个")
+    methods = []
+    for m, label in (("rt1", "射线检测"), ("pt", "渗透检测"),
+                     ("ut", "超声检测"), ("mt", "磁粉检测")):
+        if any(w.get(m) for w in welds):
+            methods.append(label)
+    setv(ws, "F3", "/".join(methods) if methods else "/")
+    ratios = sorted({s(w.get("ratio")) for w in welds if s(w.get("ratio"))})
+    setv(ws, "N3", (",".join(ratios) + "%") if ratios else "/")
+    # 宏分页：每页 13 条，21 行一页（数据 6..18，签字 19..21）
+    pages = max(1, (len(welds) + 12) // 13)
+    for p in range(1, pages):
+        copy_block(ws, 1, 21, 21 * p)
     for i, w in enumerate(welds):
-        row = 5 + i
-        if row > 22:
-            break
-        fixed = "固定" if ("G" in s(w.get("weld_no")).upper() or "固定" in s(w.get("position"))) else "活动"
-        vals = [i + 1, w.get("single_no") or w.get("line"), w.get("weld_no"), w.get("welder"),
-                w.get("spec"), w.get("mat"), fixed, weld_method(w, cfg), w.get("weld_mat"),
-                w.get("preheat")]
-        for ci, v in enumerate(vals, 1):
-            setv(ws, f"{get_column_letter(ci)}{row}", v)
+        row = 6 + (i % 13) + 21 * (i // 13)
+        position = s(w.get("position"))
+        fixed = position if cfg.get("use_position") else (
+            "固定" if ("G" in s(w.get("weld_no")).upper() or "固定" in position) else "活动")
+        od, wt = w.get("od"), w.get("wt")
+        spec = f"Φ{od}*{wt}" if od else w.get("spec")
+        setv(ws, f"A{row}", i + 1)
+        setv(ws, f"B{row}", w.get("single_no") or w.get("line"))
+        setv(ws, f"C{row}", w.get("weld_no"))
+        setv(ws, f"D{row}", w.get("welder"))
+        setv(ws, f"E{row}", spec)
+        setv(ws, f"F{row}", w.get("mat"))
+        setv(ws, f"H{row}", fixed)
+        setv(ws, f"I{row}", weld_method(w, cfg))
+        setv(ws, f"J{row}", w.get("weld_mat"))
+        setv(ws, f"L{row}", w.get("preheat"))
+        setv(ws, f"M{row}", "合格")
     return pp.save_out(wb, "g402", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
 
 
@@ -221,7 +244,7 @@ def gen_j407(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     """泄漏性及真空试验记录：仅对 need_leak=是 的管线填表。"""
     need = []
     for sn in pkg_lines(pkg, welds):
-        base = re.sub(r"-\d\d$", "", sn)
+        base = re.sub(r"-\d+$", "", sn)
         lr = pkg_data.get_line(base)
         if s(lr.get("leak_test")) == "是":
             need.append((sn, lr))
@@ -235,7 +258,7 @@ def gen_j407(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     ambient = f"{s(cfg.get('ambient_temp'))}℃" if s(cfg.get("ambient_temp")) else "/"
     for i, (sn, lr) in enumerate(need):
         page = i // 15
-        row = 13 + (i % 15) + 20 * page
+        row = 13 + (i % 15) + 34 * page
         if page > 0 and (i % 15) == 0:
             copy_block(ws, 1, 34, 34 * page)
         setv(ws, f"A{row}", sn)
@@ -251,28 +274,29 @@ def gen_j407(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
 
 
 def gen_j408(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
-    """吹扫清洗检验记录：按 pkg_ref 的吹扫/清洗标志填。"""
+    """吹扫/清洗检验记录：按 VBA 宏 J408 列位逐列填入。"""
     lines = pkg_lines(pkg, welds)
     wb, ws = pp.tpl("j408")
     setv(ws, "G1", "工程名称：" + s(cfg.get("project")))
     setv(ws, "G2", "单位工程名称：" + s(cfg.get("unit")))
-    setv(ws, "A3", s(pkg.get("sys_name")))
-    setv(ws, "E3", s(pkg.get("sys_no")))
+    # 宏表头：B3 系统名称、G3 系统编号、G5 吹扫/清洗检查结果
+    setv(ws, "B3", s(pkg.get("sys_name")))
+    setv(ws, "G3", s(pkg.get("sys_no")))
     blow = s(pkg.get("blow"))
     clean = s(pkg.get("clean"))
-    setv(ws, "G10", "符合要求" if blow == "是" else "/")
-    setv(ws, "G11", "符合要求" if clean == "是" else "/")
-    # 逐管线填材质/介质/结果
+    setv(ws, "G5", "符合要求" if (blow == "是" or clean == "是") else "/")
+    setv(ws, "G8", "\\" if any(is_stainless(w.get("mat")) for w in welds) else "/")
+    # 宏分页：每页 16 条（10..25），33 行一页
+    pages = max(1, (len(lines) + 15) // 16)
+    for p in range(1, pages):
+        copy_block(ws, 1, 33, 33 * p)
     for i, sn in enumerate(lines):
-        row = 12 + i
-        if row > 30:
-            break
-        base = re.sub(r"-\d\d$", "", sn)
+        row = 10 + (i % 16) + 33 * (i // 16)
+        base = re.sub(r"-\d+$", "", sn)
         lr = pkg_data.get_line(base)
         setv(ws, f"A{row}", sn)
-        setv(ws, f"B{row}", s(lr.get("material")))
-        setv(ws, f"C{row}", s(lr.get("op_medium")))
-        setv(ws, f"D{row}", s(cfg.get("blow_medium", "")))
-        setv(ws, f"E{row}", s(cfg.get("clean_medium", "")))
-        setv(ws, f"F{row}", "合格")
+        setv(ws, f"C{row}", s(lr.get("material")))
+        setv(ws, f"E{row}", s(lr.get("op_medium")))
+        setv(ws, f"G{row}", s(cfg.get("blow_medium", "")) if blow == "是" else "/")
+        setv(ws, f"H{row}", s(cfg.get("clean_medium", "")) if clean == "是" else "/")
     return pp.save_out(wb, "j408", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
