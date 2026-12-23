@@ -147,14 +147,14 @@ a{color:var(--accent2);text-decoration:none}
 
 <section id="tab-pkg" class="card hidden">
   <h2>SH/T 3503 交工资料（按试压包一键生成）</h2>
-  <p style="color:var(--muted)">整套 SH/T 3503 交工资料直接从你自己的焊缝台账生成，无需导入别人的宏文件，也不需要在本页面填写参数。Excel 里填好新增的 AG~AV 列后导入即可，选试压包和资料类型一键生成。</p>
+  <p style="color:var(--muted)">整套 SH/T 3503 交工资料直接从你自己的焊缝台账生成，无需导入别人的宏文件，也不需要在本页面填写参数。Excel 里填好新增的 AG~AU 列后导入即可，选试压包和资料类型一键生成。</p>
 
   <details style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
-    <summary style="cursor:pointer;font-weight:600">① 参数填在 Excel 里（AG~AV 列，导入即生效）</summary>
+    <summary style="cursor:pointer;font-weight:600">① 参数填在 Excel 里（AG~AU 列，导入即生效）</summary>
     <p style="color:var(--muted);font-size:12px;margin:8px 0">
       <b>试压包级</b>（同一试压包填相同值）：AG 试压包编号、AH 系统编号、AI 系统名称、AJ 试压包设计压力、AK 试压介质、AL 试验压力、AM 吹扫、AN 清洗、AO 试压包类型。<br>
-      <b>管线级</b>（每条管线可不同）：AP 管线设计温度、AQ 管线设计压力、AR 管道级别、AS 操作介质、AT 泄漏性试验、AU P&amp;ID图号、AV 单线号。<br>
-      复用已有列：C 管线号、J 材质、L 探伤比例、AF 页码、A 图号、D 管线号+等级。留空时仍沿用软件里已填的值。
+      <b>管线级</b>（每条管线可不同）：AP 管线设计温度、AQ 管线设计压力、AR 管道级别、AS 操作介质、AT 泄漏性试验、AU P&amp;ID图号。<br>
+      复用已有列：C 管线号+等级（持更）/单线号、J 材质、L 探伤比例、AF 页码、A 图号。单线号由软件按管线号/页码自动生成，无需单独占列。留空时仍沿用软件里已填的值。
     </p>
     <div class="row"><label>默认试压包</label><input type="text" id="pkgNoInput" value="SYB-001" style="width:160px"><button class="act" id="btnAutoFillPkg">重新读取台账参数</button></div>
     <div id="pkgImportMsg"></div>
@@ -465,7 +465,7 @@ function renderPkgTables(){
   let h='';
   for(const key in PKG_TABLE_META){
     const meta=PKG_TABLE_META[key], rows=pkgState.tables[key]||[];
-    h+=`<div style="margin:10px 0 16px"><b>${meta.label}</b> <span style="color:var(--muted);font-size:12px">(${rows.length} 行，来自焊缝台账 AG~AV 列)</span>`;
+    h+=`<div style="margin:10px 0 16px"><b>${meta.label}</b> <span style="color:var(--muted);font-size:12px">(${rows.length} 行，来自焊缝台账 AG~AU 列)</span>`;
     h+=`<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr>`;
     meta.cols.forEach(c=>h+=`<th style="border:1px solid var(--line);padding:4px;white-space:nowrap">${c}</th>`);
     h+=`</tr></thead><tbody>`;
