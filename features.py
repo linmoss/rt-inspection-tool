@@ -179,9 +179,10 @@ def copy_row_block(ws, src_start, src_end, dst_start):
     shift = dst_start - src_start
     merges = [r for r in ws.merged_cells.ranges
               if r.min_row >= src_start and r.max_row <= src_end]
+    max_col = ws.max_column  # 只算一次，避免每追加一页都全表扫描
     for i in range(n):
         sr, dr = src_start + i, dst_start + i
-        for col in range(1, ws.max_column + 1):
+        for col in range(1, max_col + 1):
             s, d = ws.cell(sr, col), ws.cell(dr, col)
             d.value = s.value
             if s.has_style:

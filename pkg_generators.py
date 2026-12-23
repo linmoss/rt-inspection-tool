@@ -52,8 +52,9 @@ def is_stainless(mat):
 
 
 def copy_block(ws, r1, r2, offset):
+    max_col = ws.max_column  # 只算一次：openpyxl 的 max_column 会遍历全表单元格，放循环内是平方级开销
     for r in range(r1, r2 + 1):
-        for c in range(1, ws.max_column + 1):
+        for c in range(1, max_col + 1):
             src = ws.cell(r, c)
             dst = ws.cell(r + offset, c)
             if not isinstance(dst, openpyxl.cell.cell.MergedCell):
