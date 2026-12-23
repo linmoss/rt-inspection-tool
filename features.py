@@ -149,7 +149,10 @@ def fast_copy_sheet(wb, template, title):
     ws = wb.create_sheet(title=title)
     for (r, c), cell in template._cells.items():
         if isinstance(cell, MergedCell):
+            # MergedCell 构造不会自动登记到 ws._cells；必须显式登记，
+            # 否则保存时这些格子消失，Excel 只能套用列默认样式 → 合并区边框断裂。
             nc = MergedCell(ws, row=r, column=c)
+            ws._cells[(r, c)] = nc
         else:
             nc = ws.cell(row=r, column=c, value=cell.value)
         if cell.has_style:
