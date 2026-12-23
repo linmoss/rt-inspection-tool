@@ -136,13 +136,21 @@ CANON_HEADER = {
     "硬度委托": 37, "备注": 38, "检测时机": 39, "检测方法": 40,
     "坡口形式": 41, "合格等级": 42, "热处理报告编号": 43, "页码": 44,
     "涂漆代号": 45, "保温代号": 46,
+    # 试压包资料需要的列（接在精简模板 AF「页码」之后，AG~AV）
+    "试压包编号": 48, "系统编号": 49, "系统名称": 50,
+    "设计压力": 51, "试压介质": 52, "试验压力": 53,
+    "吹扫": 54, "清洗": 55, "试压包类型": 56,
+    "管线设计温度": 57, "管线设计压力": 58, "管道级别": 59,
+    "操作介质": 60, "泄漏性试验": 61, "P&ID图号": 62, "单线号": 63,
 }
+
+PAYLOAD_COLS = max(CANON_HEADER.values())
 
 # 精简录入模板保留的列（内部列号），27 个在用列 + 用户指定保留的 2/9/19/21/44
 SLIM_COLS = [
     2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     19, 20, 21, 22, 25, 26, 27, 30, 31, 32, 38, 39, 40, 41, 42, 44,
-]
+] + list(range(48, PAYLOAD_COLS + 1))
 
 ROW0 = 17
 ROWMIN = 20
@@ -393,7 +401,7 @@ def read_welds(wb):
     header_row = None
     for r in range(1, min(6, len(grid)) + 1):
         row = grid[r - 1]
-        if any(nz(row[c - 1]) == "焊口号" for c in range(1, min(len(row), 47) + 1)):
+        if any(nz(row[c - 1]) == "焊口号" for c in range(1, min(len(row), PAYLOAD_COLS) + 1)):
             header_row = r
             break
     first_data_row = (header_row + 1) if header_row else 3
@@ -423,7 +431,7 @@ def read_welds(wb):
         # 二次 RT 编号兼容：内部按 c30 取，表格里可能填在表头为「二次RT委托单编号」的 c31。
         # 若 c30 空则回退到 c31，保证在 Excel 里按表头填写就能读到。
         rec["rt2"] = val(30) or val(31)
-        payload = {f"c{c}": val(c) for c in range(1, 48)}
+        payload = {f"c{c}": val(c) for c in range(1, PAYLOAD_COLS + 1)}
         if not has_preheat:
             payload["c29"] = ""
         if not payload["c30"]:
@@ -1303,100 +1311,123 @@ def api_download(name):
 # ------------------------- 试压包资料生成 -------------------------
 
 def auto_fill_from_welds(pkg_no="SYB-001", keep_manual=True):
-    """从本软件自己的焊缝台账自动生成三张试压包参数表。
+    """从焊缝台账的 AG~AV 试压包参数列生成三张参数表。
 
-    不读取别人的《焊接数据库及试压包.xlsm》：
-    - line_ref：每条管线一行，材质/探伤比例/管道等级/图号取自焊口数据
-    - pkg_lines：每条管线一行，试压包编号默认 pkg_no，页码取自焊缝表「页码」列
-    - pkg_ref：至少一行默认试压包（水压），设计温度/压力等台账没有的字段留空供手工补充
-    keep_manual=True 时保留已有手工参数与已手工分配的试压包归属。
+    所有试压包资料所需字段都直接来自用户自己的 Excel 模板：
+    - 试压包级 AG~AO（48~56）：试压包编号/系统编号/系统名称/设计压力/试压介质/
+      试验压力/吹扫/清洗/试压包类型
+    - 管线级 AP~AV（57~63）：管线设计温度/管线设计压力/管道级别/操作介质/
+      泄漏性试验/P&ID图号/单线号
+    - 已有列复用：C 管线号、J 材质、L 探伤比例、AF 页码、A 图号、D 管线号+等级
+
+    Excel 有值一律以 Excel 为准；keep_manual=True 时 Excel 留空的字段保留软件里
+    已有的手工值，避免重复导入丢失人工补充。
     """
     pkg_no = nz(pkg_no) or "SYB-001"
     pkg_data.DB_PATH = DB_PATH
     pkg_data.init_db()
     with db() as conn:
         welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
-        settings = {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM settings")}
 
-    line_map = {}
-    pages = {}
+    line_map, pkg_map, pages = {}, {}, {}
     for w in welds:
         try:
             d = json.loads(w.get("payload") or "{}")
         except Exception:
             d = {}
-        ln = nz(w.get("line") or d.get("c4"))
+        g = lambda c: nz(d.get(f"c{c}"))
+        ln = nz(w.get("line") or g(4))
         if not ln:
             continue
+        pno = g(48)
+        pr = pkg_map.setdefault(pno or pkg_no, {
+            "sys_no": "", "sys_name": "", "design_temp": "", "design_press": "",
+            "medium": "", "test_press": "", "blow": "", "clean": "", "pkg_type": "",
+        })
+        for key, col in (("sys_no", 49), ("sys_name", 50), ("design_press", 51),
+                         ("medium", 52), ("test_press", 53), ("blow", 54),
+                         ("clean", 55), ("pkg_type", 56)):
+            v = g(col)
+            if v and not pr[key]:
+                pr[key] = v
+        if g(57) and not pr["design_temp"]:
+            pr["design_temp"] = g(57)
+
         rec = line_map.setdefault(ln, {
             "line_no": ln, "design_temp": "", "design_press": "", "line_level": "",
-            "rt_ratio": "", "material": "", "op_medium": "", "leak_test": "", "pid_no": "",
+            "rt_ratio": "", "material": "", "op_medium": "", "leak_test": "",
+            "pid_no": "", "pkg_no": pno, "single_no": "",
         })
-        for key, col in (("material", "c12"), ("rt_ratio", "c14"), ("pid_no", "c1")):
-            v = nz(d.get(col))
+        for key, col, fb in (("design_temp", 57, None), ("design_press", 58, None),
+                             ("line_level", 59, None), ("rt_ratio", 14, None),
+                             ("material", 12, None), ("op_medium", 60, None),
+                             ("leak_test", 61, None), ("pid_no", 62, 1)):
+            v = g(col) or (g(fb) if fb else "")
             if v and not rec[key]:
                 rec[key] = v
-        c5 = nz(d.get("c5"))
+        c5 = g(5)
         if c5.startswith(ln) and len(c5) > len(ln) and not rec["line_level"]:
             rec["line_level"] = c5[len(ln):].lstrip("-_ ")
-        pg = nz(d.get("c44"))
+        pg, sn = g(44), g(63)
         if pg and not pages.get(ln):
             pages[ln] = pg
+        if pno and not rec["pkg_no"]:
+            rec["pkg_no"] = pno
+        if sn and not rec["single_no"]:
+            rec["single_no"] = sn
 
-    line_rows = list(line_map.values())
-    pl_rows = [{"line_no": ln, "pkg_no": pkg_no, "page": pages.get(ln, ""), "single_no": ""}
-               for ln in line_map]
-    default_pkg = {
-        "pkg_no": pkg_no, "sys_no": "", "sys_name": "",
-        "design_temp": "", "design_press": "", "medium": "",
-        "test_press": "", "blow": "是", "clean": "是", "pkg_type": "水压",
-    }
+    pkg_rows = []
+    for pno, pr in pkg_map.items():
+        row = {"pkg_no": pno, **pr}
+        if not row["blow"]:
+            row["blow"] = "是"
+        if not row["clean"]:
+            row["clean"] = "是"
+        if not row["pkg_type"]:
+            row["pkg_type"] = "水压"
+        pkg_rows.append(row)
+    if not pkg_rows:
+        pkg_rows = [{"pkg_no": pkg_no, "sys_no": "", "sys_name": "", "design_temp": "",
+                     "design_press": "", "medium": "", "test_press": "",
+                     "blow": "是", "clean": "是", "pkg_type": "水压"}]
+
+    line_rows = [{k: r[k] for k in pkg_data.LINE_COLS} for r in line_map.values()]
+    pl_rows = [{"line_no": ln, "pkg_no": r["pkg_no"] or pkg_no,
+                "page": pages.get(ln, ""), "single_no": r["single_no"]}
+               for ln, r in line_map.items()]
+
     if keep_manual:
         with db() as conn:
-            cur = conn.execute("SELECT * FROM pkg_ref WHERE pkg_no=?", (pkg_no,)).fetchone()
-            assigned = {r["line_no"] for r in conn.execute(
-                "SELECT line_no FROM pkg_lines WHERE pkg_no!='' AND pkg_no!=?", (pkg_no,))
-                if r["line_no"] in line_map}
-            old_pages = {r["line_no"]: (r["page"], r["single_no"]) for r in conn.execute(
-                "SELECT line_no,page,single_no FROM pkg_lines WHERE pkg_no=?", (pkg_no,))}
-        if cur:
-            for k, v in dict(cur).items():
-                if v and k in default_pkg:
-                    default_pkg[k] = v
-        pl_rows = [r for r in pl_rows if r["line_no"] not in assigned]
-        valid_lines = set(line_map)
-        with db() as conn:
-            conn.execute("DELETE FROM pkg_lines WHERE line_no IS NULL OR line_no=''")
-            for bad in [r["line_no"] for r in conn.execute("SELECT line_no FROM pkg_lines").fetchall()
-                        if r["line_no"] not in valid_lines]:
-                conn.execute("DELETE FROM pkg_lines WHERE line_no=?", (bad,))
-            for r in line_rows:
-                exists = conn.execute("SELECT * FROM line_ref WHERE line_no=?", (r["line_no"],)).fetchone()
-                if not exists:
-                    conn.execute(
-                        "INSERT INTO line_ref(line_no,design_temp,design_press,line_level,rt_ratio,material,op_medium,leak_test,pid_no) "
-                        "VALUES(:line_no,:design_temp,:design_press,:line_level,:rt_ratio,:material,:op_medium,:leak_test,:pid_no)", r)
-                else:
-                    old = dict(exists)
-                    for k, v in r.items():
-                        if v and not nz(old.get(k)):
-                            conn.execute(f"UPDATE line_ref SET {k}=? WHERE id=?", (v, old["id"]))
-            conn.execute("DELETE FROM pkg_lines WHERE pkg_no=?", (pkg_no,))
-            for r in pl_rows:
-                op, os_ = old_pages.get(r["line_no"], ("", ""))
-                conn.execute("INSERT INTO pkg_lines(line_no,pkg_no,page,single_no) VALUES(?,?,?,?)",
-                             (r["line_no"], r["pkg_no"], op or r["page"], os_ or r["single_no"]))
-            conn.execute(
-                "INSERT OR IGNORE INTO pkg_ref(pkg_no,sys_no,sys_name,design_temp,design_press,medium,test_press,blow,clean,pkg_type) "
-                "VALUES(:pkg_no,:sys_no,:sys_name,:design_temp,:design_press,:medium,:test_press,:blow,:clean,:pkg_type)", default_pkg)
-    else:
+            old_pkg = {r["pkg_no"]: dict(r) for r in conn.execute("SELECT * FROM pkg_ref")}
+            old_line = {r["line_no"]: dict(r) for r in conn.execute("SELECT * FROM line_ref")}
+            old_pl = {r["line_no"]: dict(r) for r in conn.execute("SELECT * FROM pkg_lines")}
+        for r in pkg_rows:
+            o = old_pkg.get(r["pkg_no"])
+            if o:
+                for k in pkg_data.PKG_COLS:
+                    if not r.get(k) and o.get(k):
+                        r[k] = o[k]
+        for r in line_rows:
+            o = old_line.get(r["line_no"])
+            if o:
+                for k in pkg_data.LINE_COLS:
+                    if not r.get(k) and o.get(k):
+                        r[k] = o[k]
+        for r in pl_rows:
+            o = old_pl.get(r["line_no"])
+            if o:
+                if not line_map[r["line_no"]]["pkg_no"] and o.get("pkg_no"):
+                    r["pkg_no"] = o["pkg_no"]
+                r["page"] = r["page"] or o.get("page", "")
+                r["single_no"] = r["single_no"] or o.get("single_no", "")
+
+    with db() as conn:
         pkg_data.clear_table("line_ref")
         pkg_data.clear_table("pkg_lines")
         pkg_data.clear_table("pkg_ref")
+        pkg_data.upsert("pkg_ref", pkg_rows)
         pkg_data.upsert("line_ref", line_rows)
         pkg_data.upsert("pkg_lines", pl_rows)
-        pkg_data.upsert("pkg_ref", [default_pkg])
-    with db() as conn:
         pkg_n = conn.execute("SELECT COUNT(*) FROM pkg_ref").fetchone()[0]
         line_n = conn.execute("SELECT COUNT(*) FROM line_ref").fetchone()[0]
         pl_n = conn.execute("SELECT COUNT(*) FROM pkg_lines").fetchone()[0]
