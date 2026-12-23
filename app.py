@@ -628,6 +628,11 @@ def apply_import(path, keep_manual=False):
     count = len(welds)
     codes = sorted({w["rt1"] for w in welds if w["rt1"]} |
                    {w["rt2"] for w in welds if w["rt2"]})
+    # 参数表直接从本软件自己的焊缝台账生成，不再依赖别人的宏工作簿。
+    try:
+        auto_fill_from_welds(keep_manual=True)
+    except Exception as e:
+        app.logger.warning("自动生成试压包参数表失败：%s", e)
     app.logger.info("导入完成：%s，%d 条焊口，耗时 %.2fs", path, count, time.time() - t0)
     return count, codes
 
@@ -1296,6 +1301,119 @@ def api_download(name):
 
 
 # ------------------------- 试压包资料生成 -------------------------
+
+def auto_fill_from_welds(pkg_no="SYB-001", keep_manual=True):
+    """从本软件自己的焊缝台账自动生成三张试压包参数表。
+
+    不读取别人的《焊接数据库及试压包.xlsm》：
+    - line_ref：每条管线一行，材质/探伤比例/管道等级/图号取自焊口数据
+    - pkg_lines：每条管线一行，试压包编号默认 pkg_no，页码取自焊缝表「页码」列
+    - pkg_ref：至少一行默认试压包（水压），设计温度/压力等台账没有的字段留空供手工补充
+    keep_manual=True 时保留已有手工参数与已手工分配的试压包归属。
+    """
+    pkg_no = nz(pkg_no) or "SYB-001"
+    pkg_data.DB_PATH = DB_PATH
+    pkg_data.init_db()
+    with db() as conn:
+        welds = [dict(r) for r in conn.execute("SELECT * FROM welds")]
+        settings = {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM settings")}
+
+    line_map = {}
+    pages = {}
+    for w in welds:
+        try:
+            d = json.loads(w.get("payload") or "{}")
+        except Exception:
+            d = {}
+        ln = nz(w.get("line") or d.get("c4"))
+        if not ln:
+            continue
+        rec = line_map.setdefault(ln, {
+            "line_no": ln, "design_temp": "", "design_press": "", "line_level": "",
+            "rt_ratio": "", "material": "", "op_medium": "", "leak_test": "", "pid_no": "",
+        })
+        for key, col in (("material", "c12"), ("rt_ratio", "c14"), ("pid_no", "c1")):
+            v = nz(d.get(col))
+            if v and not rec[key]:
+                rec[key] = v
+        c5 = nz(d.get("c5"))
+        if c5.startswith(ln) and len(c5) > len(ln) and not rec["line_level"]:
+            rec["line_level"] = c5[len(ln):].lstrip("-_ ")
+        pg = nz(d.get("c44"))
+        if pg and not pages.get(ln):
+            pages[ln] = pg
+
+    line_rows = list(line_map.values())
+    pl_rows = [{"line_no": ln, "pkg_no": pkg_no, "page": pages.get(ln, ""), "single_no": ""}
+               for ln in line_map]
+    default_pkg = {
+        "pkg_no": pkg_no, "sys_no": "", "sys_name": "",
+        "design_temp": "", "design_press": "", "medium": "",
+        "test_press": "", "blow": "是", "clean": "是", "pkg_type": "水压",
+    }
+    if keep_manual:
+        with db() as conn:
+            cur = conn.execute("SELECT * FROM pkg_ref WHERE pkg_no=?", (pkg_no,)).fetchone()
+            assigned = {r["line_no"] for r in conn.execute(
+                "SELECT line_no FROM pkg_lines WHERE pkg_no!='' AND pkg_no!=?", (pkg_no,))
+                if r["line_no"] in line_map}
+            old_pages = {r["line_no"]: (r["page"], r["single_no"]) for r in conn.execute(
+                "SELECT line_no,page,single_no FROM pkg_lines WHERE pkg_no=?", (pkg_no,))}
+        if cur:
+            for k, v in dict(cur).items():
+                if v and k in default_pkg:
+                    default_pkg[k] = v
+        pl_rows = [r for r in pl_rows if r["line_no"] not in assigned]
+        valid_lines = set(line_map)
+        with db() as conn:
+            conn.execute("DELETE FROM pkg_lines WHERE line_no IS NULL OR line_no=''")
+            for bad in [r["line_no"] for r in conn.execute("SELECT line_no FROM pkg_lines").fetchall()
+                        if r["line_no"] not in valid_lines]:
+                conn.execute("DELETE FROM pkg_lines WHERE line_no=?", (bad,))
+            for r in line_rows:
+                exists = conn.execute("SELECT * FROM line_ref WHERE line_no=?", (r["line_no"],)).fetchone()
+                if not exists:
+                    conn.execute(
+                        "INSERT INTO line_ref(line_no,design_temp,design_press,line_level,rt_ratio,material,op_medium,leak_test,pid_no) "
+                        "VALUES(:line_no,:design_temp,:design_press,:line_level,:rt_ratio,:material,:op_medium,:leak_test,:pid_no)", r)
+                else:
+                    old = dict(exists)
+                    for k, v in r.items():
+                        if v and not nz(old.get(k)):
+                            conn.execute(f"UPDATE line_ref SET {k}=? WHERE id=?", (v, old["id"]))
+            conn.execute("DELETE FROM pkg_lines WHERE pkg_no=?", (pkg_no,))
+            for r in pl_rows:
+                op, os_ = old_pages.get(r["line_no"], ("", ""))
+                conn.execute("INSERT INTO pkg_lines(line_no,pkg_no,page,single_no) VALUES(?,?,?,?)",
+                             (r["line_no"], r["pkg_no"], op or r["page"], os_ or r["single_no"]))
+            conn.execute(
+                "INSERT OR IGNORE INTO pkg_ref(pkg_no,sys_no,sys_name,design_temp,design_press,medium,test_press,blow,clean,pkg_type) "
+                "VALUES(:pkg_no,:sys_no,:sys_name,:design_temp,:design_press,:medium,:test_press,:blow,:clean,:pkg_type)", default_pkg)
+    else:
+        pkg_data.clear_table("line_ref")
+        pkg_data.clear_table("pkg_lines")
+        pkg_data.clear_table("pkg_ref")
+        pkg_data.upsert("line_ref", line_rows)
+        pkg_data.upsert("pkg_lines", pl_rows)
+        pkg_data.upsert("pkg_ref", [default_pkg])
+    with db() as conn:
+        pkg_n = conn.execute("SELECT COUNT(*) FROM pkg_ref").fetchone()[0]
+        line_n = conn.execute("SELECT COUNT(*) FROM line_ref").fetchone()[0]
+        pl_n = conn.execute("SELECT COUNT(*) FROM pkg_lines").fetchone()[0]
+    return {"pkg_no": pkg_no, "pkg": pkg_n, "lines": line_n, "pkg_lines": pl_n}
+
+
+@app.post("/api/pkg/auto-fill")
+def api_pkg_auto_fill():
+    """从本软件焊缝台账自动生成试压包参数表。"""
+    data = request.get_json(force=True) or {}
+    try:
+        return jsonify(ok=True, **auto_fill_from_welds(
+            pkg_no=data.get("pkg_no", "SYB-001"),
+            keep_manual=data.get("keep_manual", True)))
+    except Exception as e:
+        return jsonify(ok=False, error=f"{type(e).__name__}: {e}"), 500
+
 
 PKG_TABLES = ("pkg_ref", "line_ref", "pkg_lines")
 

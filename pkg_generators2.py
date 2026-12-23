@@ -167,12 +167,13 @@ def gen_g414(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
                 setv(ws, f"{get_column_letter(ci)}{row}", v)
         folder = Path(out_dir) / "检测委托单"
         folder.mkdir(parents=True, exist_ok=True)
-        xlsx = folder / f"检测委托单_{no}.xlsx"
+        safe_no = re.sub(r'[\\/:*?"<>|]', '_', str(no)) or pkg["pkg_no"]
+        xlsx = folder / f"检测委托单_{safe_no}.xlsx"
         wb.save(xlsx)
         pdf = None
         if want_pdf and export_pdf:
             try:
-                pdf = folder / f"检测委托单_{no}.pdf"
+                pdf = folder / f"检测委托单_{safe_no}.pdf"
                 export_pdf(xlsx, pdf)
                 if not pdf.exists():
                     pdf = None

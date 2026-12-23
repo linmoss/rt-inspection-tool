@@ -147,12 +147,12 @@ a{color:var(--accent2);text-decoration:none}
 
 <section id="tab-pkg" class="card hidden">
   <h2>SH/T 3503 交工资料（按试压包一键生成）</h2>
-  <p style="color:var(--muted)">从宏程序移植的整套交工资料。试压包编号/页码通过「试压包-管线对照表」关联你的焊缝台账；资料表模板取自原宏。生成结果保存到 output/试压包-&lt;编号&gt;/ 目录。</p>
+  <p style="color:var(--muted)">整套 SH/T 3503 交工资料直接从你自己的焊缝台账生成，无需导入别人的宏文件。选择试压包和资料类型后一键生成，结果保存到 output/试压包-&lt;编号&gt;/ 目录（也可自定义文件夹）。</p>
 
   <details open style="margin:12px 0;border:1px solid var(--line);border-radius:8px;padding:10px 14px">
-    <summary style="cursor:pointer;font-weight:600">① 导入参考数据（可选）</summary>
-    <p style="color:var(--muted);font-size:12px;margin:8px 0">直接导入原宏的《焊接数据库及试压包.xlsm》，自动读取「参考数据」表里的试压包参数、管线设计参数、弹簧数据。也可在下方手工维护。</p>
-    <div class="row"><label>xlsm 文件</label><input type="text" id="pkgRefPath" placeholder="C:\...\焊接数据库及试压包.xlsm" style="flex:1;min-width:300px"><button class="ghost" id="btnImportRef">导入</button></div>
+    <summary style="cursor:pointer;font-weight:600">① 从你的焊缝台账自动生成参数表</summary>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0">直接读取本软件已导入的焊缝台账：每条管线自动生成一行「管线设计参数」和「试压包-管线对照」，并建立一个默认试压包。导入新台账时也会自动更新，不需要导入别人的宏文件。</p>
+    <div class="row"><label>试压包编号</label><input type="text" id="pkgNoInput" value="SYB-001" style="width:160px"><button class="act" id="btnAutoFillPkg">从焊缝台账生成参数表</button></div>
     <div id="pkgImportMsg"></div>
   </details>
 
@@ -491,20 +491,22 @@ async function loadPkgData(){
     const pkgs=(r.tables.pkg_ref||[]).map(x=>x.pkg_no).filter(Boolean);
     $('#pkgCheckList').innerHTML=pkgs.length
       ? pkgs.map((p,i)=>`<label><input type="checkbox" class="pkgCheck" value="${escHtml(p)}" ${i===0?'checked':''}> ${escHtml(p)}</label>`).join('')
-      : '<span style="color:var(--muted)">尚无试压包参数，请先导入参考数据或手工添加</span>';
+      : '<span style="color:var(--muted)">尚无试压包参数，请点击上方「从焊缝台账生成参数表」</span>';
     $('#pkgKindList').innerHTML=pkgState.kinds.map(k=>`<label><input type="checkbox" class="kindCheck" value="${k.key}" checked> ${escHtml(k.label)}</label>`).join('');
   }catch(e){msg($('#pkgMsg'),'加载失败：'+e.message,true)}
 }
 $('#btnRefreshPkgs')&&($('#btnRefreshPkgs').onclick=loadPkgData);
-$('#btnImportRef')&&($('#btnImportRef').onclick=async()=>{
-  const path=$('#pkgRefPath').value.trim();
-  if(!path){msg($('#pkgImportMsg'),'请填写 xlsm 路径',true);return}
+$('#btnAutoFillPkg')&&($('#btnAutoFillPkg').onclick=async()=>{
+  const btn=$('#btnAutoFillPkg'); btn.disabled=true;
+  msg($('#pkgImportMsg'),'正在从焊缝台账生成参数表…');
   try{
-    const r=await fetch('/api/pkg/import-reference',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(x=>x.json());
+    const r=await apiJSON('/api/pkg/auto-fill',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({pkg_no:$('#pkgNoInput').value.trim()||'SYB-001',keep_manual:true})},60000);
     if(!r.ok)throw new Error(r.error);
-    msg($('#pkgImportMsg'),`导入成功：试压包 ${r.pkg} 条、管线 ${r.lines} 条、弹簧 ${r.springs} 条`);
+    msg($('#pkgImportMsg'),`生成成功：试压包 ${r.pkg} 个、管线设计参数 ${r.lines} 行、管线对照 ${r.pkg_lines} 行`);
     loadPkgData();
-  }catch(e){msg($('#pkgImportMsg'),'导入失败：'+e.message,true)}
+  }catch(e){msg($('#pkgImportMsg'),'生成失败：'+e.message,true)}
+  finally{btn.disabled=false}
 });
 $('#btnSavePkgTables')&&($('#btnSavePkgTables').onclick=async()=>{
   const box=$('#pkgTables');
