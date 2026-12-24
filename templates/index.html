@@ -431,7 +431,12 @@ $('#btnAddWeldLine').onclick=()=>{
   addWeldLines([...sel,...txt]);
   $('#weldLineTxt').value='';
 };
-$('#weldLineSel').onchange=syncWeldSel;
+// 点击管线即加入已选标签（支持 Ctrl/Shift 多选），不再把刚点的项弹回未选中
+$('#weldLineSel').onchange=()=>{
+  const sel=[...$('#weldLineSel').options].filter(o=>o.selected).map(o=>o.value);
+  addWeldLines(sel);
+  syncWeldSel();
+};
 $('#weldAll').onchange=e=>{
   const box=$('#weldPickedTags').parentElement.parentElement;
   $('#weldLineSel').disabled=e.target.checked;
