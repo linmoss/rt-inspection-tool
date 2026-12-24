@@ -10,7 +10,8 @@ from openpyxl.utils import get_column_letter
 
 import pkg_data
 import pressure_package as pp
-from pkg_generators import setv, s, num, copy_block, pkg_lines, is_stainless
+from pkg_generators import (setv, s, num, copy_block, pkg_lines, is_stainless,
+                            nde_batch, pct_norm, nde_methods)
 
 
 def gen_j403(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
@@ -51,9 +52,9 @@ def _type_counts(welds):
         wt = s(w.get("weld_type")).upper()
         if wt not in ("BW", "SW", "OL"):
             wt = "BW"
-        key_map = {"rt1": "RT", "rt2": "RT", "ut": "UT", "mt": "MT", "pt": "PT"}
-        for fld, m in key_map.items():
-            if w.get(fld):
+        key_map = {"RT": ("rt1", "rt2"), "UT": ("ut",), "MT": ("mt",), "PT": ("pt",)}
+        for m, flds in key_map.items():
+            if any(s(w.get(fld)) for fld in flds):
                 counts[f"{m}_{wt}"] += 1
     return counts
 
@@ -78,7 +79,12 @@ def gen_j412(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     # 宏：H4 / H3 = 管线号，Q3 = 管道级别；A4/D4/A3/D3 是标签格，禁止写入
     setv(ws1, "H4", ",".join(pkg_lines(pkg, welds)))
     setv(ws2, "H3", ",".join(pkg_lines(pkg, welds)))
-    levels = sorted(set(s(w.get("level")) for w in welds if s(w.get("level"))))
+    # 宏 Q3 = 本包管线「管道级别」（参考数据 P 列，排除 "/"），不是焊口合格等级
+    levels = []
+    for row in pkg_data.lines_of_pkg(pkg["pkg_no"]):
+        lv = s(pkg_data.get_line(row["line_no"]).get("line_level"))
+        if lv and lv != "/" and lv not in levels:
+            levels.append(lv)
     setv(ws1, "Q3", ",".join(levels))
     # 检测数量统计行 7-10（宏只写 B/E/F：对焊/角焊/支管连接）
     for ri, m in enumerate(("RT", "UT", "MT", "PT")):
@@ -96,19 +102,32 @@ def gen_j412(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
         else:
             k = i - 5
             ws, row = ws2, 5 + 18 * (k // 14) + (k % 14)
-        rt = s(w.get("rt1")) or s(w.get("rt2"))
+        rt = s(w.get("rt1")) or s(w.get("ut"))
+        pt = s(w.get("pt")) or s(w.get("mt"))
+        req = s(w.get("rt1")) or s(w.get("ut")) or s(w.get("pt")) or s(w.get("mt"))
         setv(ws, f"A{row}", w.get("single_no") or w.get("line"))
         setv(ws, f"D{row}", w.get("weld_no"))
         setv(ws, f"E{row}", w.get("welder"))
-        setv(ws, f"G{row}", s(w.get("rt_result1")) or ("合格" if rt else "/"))
-        setv(ws, f"H{row}", rt)
+        setv(ws, f"F{row}", nde_batch(req))
+        if rt:
+            setv(ws, f"G{row}", "合格")
+            setv(ws, f"H{row}", rt)
+        if pt:
+            setv(ws, f"K{row}", "合格")
+            setv(ws, f"L{row}", pt)
+    if len(detail) < 5:
+        setv(ws1, f"A{13 + len(detail)}", "以下空白")
+    else:
+        n = len(detail) - 5
+        if n % 14:
+            setv(ws2, f"A{5 + 18 * (n // 14) + (n % 14)}", "以下空白")
     r1 = pp.save_out(wb1, "j4121", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
     r2 = pp.save_out(wb2, "j4122", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
     return {"key": "j412", "files": [r1, r2]}
 
 
 def gen_j413(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
-    """无损检测数量统计表：严格按 VBA 宏 J413-1/J413-2 列位填入。"""
+    """无损检测数量统计表：严格按 VBA 宏 J413-1/J413-2 列位与分页填入。"""
     lines = pkg_lines(pkg, welds)
     if not lines:
         return {"key": "j413", "skipped": "无管线"}
@@ -117,31 +136,38 @@ def gen_j413(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
     for ws in (ws1, ws2):
         setv(ws, "O1", "工程名称：" + s(cfg.get("project")))
         setv(ws, "O2", "单位工程名称：" + s(cfg.get("unit")))
-    # 宏表头：E3 检测方法、E2 页码；A3/C3 是标签格，禁止写入
-    methods = []
-    for m, label in (("RT", "射线检测"), ("PT", "渗透检测"),
-                     ("UT", "超声检测"), ("MT", "磁粉检测")):
-        if any(w.get(k) for w in welds for k in ("rt1", "rt2", "ut", "mt", "pt") if k.startswith(m.lower())):
-            methods.append(label)
-    setv(ws1, "E3", "/".join(methods))
-    pages = max(1, (len(lines) + 14) // 15)
+    # 宏表头：E3 检测方法（按委托编号统计）、E2 页码
+    setv(ws1, "E3", nde_methods(welds))
+    # 宏：只统计检测比例不为 "/" 的管线；首页 10 条，续表每页 14 条
+    need = [sn for sn in lines
+            if s(pkg_data.get_line(re.sub(r"-\d+$", "", sn)).get("rt_ratio")) != "/"]
+    if not need:
+        return {"key": "j413", "skipped": "无需检测的管线"}
+    pages2 = max(0, (len(need) - 10 + 13) // 14)
+    pages = pages2 + 1
     setv(ws1, "E2", "共  %d  页   第  1  页" % pages)
     for p in range(1, pages):
-        copy_block(ws2, 1, 19, 19 * p)
-        setv(ws2, f"E{2 + 19 * p}", "共  %d  页   第  %d  页" % (pages, p + 1))
-    for i, sn in enumerate(lines):
-        ws, row = (ws1, 6 + i) if i < 15 else (ws2, 6 + ((i - 15) % 15) + 19 * ((i - 15) // 15))
+        if p > 1:
+            copy_block(ws2, 1, 19, 19 * (p - 1))
+        setv(ws2, f"E{2 + 19 * (p - 1)}", "共  %d  页   第  %d  页" % (pages, p + 1))
+    by_line = {}
+    for w in welds:
+        by_line.setdefault(w.get("single_no") or w.get("line"), []).append(w)
+    for i, sn in enumerate(need):
+        if i < 10:
+            ws, row = ws1, 6 + i
+        else:
+            k = i - 10
+            ws, row = ws2, 6 + (k % 14) + 19 * (k // 14)
         base = re.sub(r"-\d+$", "", sn)
         lr = pkg_data.get_line(base)
-        sub = [w for w in welds if (w.get("single_no") or w.get("line")) == sn]
-        by = {}
-        for t in ("BW", "SW", "OL"):
-            by[t] = _type_counts([w for w in sub
-                                  if (s(w.get("weld_type")).upper() or "BW") == t])
+        sub = by_line.get(sn, [])
+        by = {t: _type_counts([w for w in sub
+                               if (s(w.get("weld_type")).upper() or "BW") == t])
+              for t in ("BW", "SW", "OL")}
         setv(ws, f"A{row}", base)
         setv(ws, f"C{row}", sn)
-        ratio = s(lr.get("rt_ratio")) or s(cfg.get("ratio"))
-        setv(ws, f"E{row}", (ratio + "%") if ratio and not ratio.endswith("%") else ratio)
+        setv(ws, f"E{row}", pct_norm(lr.get("rt_ratio")) or lr.get("rt_ratio") or "/")
         bw, sw, ol = by["BW"], by["SW"], by["OL"]
         vals = {
             "F": sum(bw.values()), "G": bw["RT_BW"], "H": bw["UT_BW"],
@@ -152,7 +178,14 @@ def gen_j413(pkg, welds, cfg, out_dir, want_pdf, export_pdf, prog=None):
         }
         for col, v in vals.items():
             setv(ws, f"{col}{row}", v or "/")
-        setv(ws, f"S{row}", "/")
+        for col in ("S", "T", "U"):
+            setv(ws, f"{col}{row}", "/")
+    if len(need) < 10:
+        setv(ws1, f"A{6 + len(need)}", "以下空白")
+    else:
+        n = len(need) - 10
+        if n % 14:
+            setv(ws2, f"A{6 + 19 * (n // 14) + (n % 14)}", "以下空白")
     r1 = pp.save_out(wb1, "j4131", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
     r2 = pp.save_out(wb2, "j4132", pkg["pkg_no"], out_dir, want_pdf, export_pdf, prog)
     return {"key": "j413", "files": [r1, r2]}

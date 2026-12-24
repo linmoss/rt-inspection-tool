@@ -179,6 +179,7 @@ USER_FIELD_COL = {
     "weld_mat": 21,     # 焊材牌号
     "rt1": 25,          # 一次RT委托单编号
     "rt_result1": 26,   # 一次委托检测结果
+    "detect_method": 40,  # 检测方法
     "rt2": 31,          # 二次RT委托单编号
     "note": 38,         # 备注
     "detect_time": 39,  # 检测时机
@@ -244,6 +245,12 @@ def enrich_weld(w, pkg_index=None):
         "rt1": str(w.get("rt1") or cells.get(25, "") or "").strip(),
         "ratio": str(w.get("ratio") or cells.get(14, "") or "").strip(),
         "rt2": str(w.get("rt2") or cells.get(31, "") or "").strip(),
+        "heat": str(w.get("heat") or wfield(w, "heat")).strip(),
+        "groove": str(w.get("groove") or wfield(w, "groove")).strip(),
+        "note": str(w.get("note") or wfield(w, "note")).strip(),
+        "detect_time": str(w.get("detect_time") or wfield(w, "detect_time")).strip(),
+        "detect_method": wfield(w, "detect_method"),
+        "rt_result1": wfield(w, "rt_result1"),
         "level": wfield(w, "level"),
         "preheat": wfield(w, "preheat"),
     }
