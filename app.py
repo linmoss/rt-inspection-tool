@@ -1464,7 +1464,8 @@ def api_pkg_tables():
     """读取三张参数表 + 生成功能清单。"""
     return jsonify(ok=True,
                    tables={t: pkg_data.list_table(t) for t in PKG_TABLES},
-                   kinds=[{"key": k, "label": v} for k, v in pressure_package.KIND_LABELS.items()])
+                   kinds=[{"key": k, "label": pressure_package.KIND_LABELS.get(k, k)}
+                          for k in pressure_package.ALL_KINDS])
 
 
 @app.post("/api/pkg/tables/<table>")
