@@ -17,6 +17,8 @@ from pathlib import Path
 
 import openpyxl
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.pagebreak import Break
+from openpyxl.worksheet.properties import PageSetupProperties
 
 import pkg_data
 
@@ -75,11 +77,47 @@ def log(prog, pct, msg):
         prog(pct, msg)
 
 
+# 每张表一页（一个数据块）的行数、有效打印列数。
+# 分页必须按块强制断开，否则 Excel 自动分页会把每块最后一行（日期/底边框）挤到下一页。
+PRINT_SPECS = {
+    "j103": (30, 8), "j414": (28, 8), "j403": (30, 9),
+    "j4061": (23, 8), "j4062": (31, 11),
+    "j4121": (19, 18), "j4122": (18, 18),
+    "j4131": (21, 22), "j4132": (19, 22),
+    "j4151": (21, 10), "j4152": (18, 10),
+    "g402": (21, 15), "j407": (34, 11), "j408": (33, 8),
+    "j408_blow": (33, 8), "j408_clean": (33, 8),
+    "g414": (28, 13), "pwht": (29, 12),
+}
+
+
 def tpl(key):
     """加载模板副本，返回 (workbook, worksheet)。"""
     path = TPL_DIR / TPL[key]
     wb = openpyxl.load_workbook(path)
-    return wb, wb.active
+    ws = wb.active
+    # 工程名称/单位工程名称：楷体 5 号字（10.5pt）
+    for row in ws.iter_rows(min_row=1, max_row=3):
+        for c in row:
+            if c.value and "工程名称" in str(c.value):
+                f = c.font.copy()
+                f.name = "楷体"
+                f.sz = 10.5
+                c.font = f
+    return wb, ws
+
+
+def finalize_print(ws, key):
+    """按块设置打印区域、手动分页符和一页宽适配，保证每块表格完整打印。"""
+    block_rows, max_col = PRINT_SPECS.get(key, (ws.max_row, ws.max_column))
+    blocks = max(1, (ws.max_row + block_rows - 1) // block_rows)
+    last_row = block_rows * blocks
+    ws.print_area = f"A1:{get_column_letter(max_col)}{last_row}"
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.page_setup.scale = None
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = blocks
+    ws.row_breaks.brk = [Break(id=block_rows * p) for p in range(1, blocks)]
 
 
 def save_out(wb, key, pkg_no, out_dir, want_pdf, export_pdf=None, prog=None):
@@ -88,6 +126,7 @@ def save_out(wb, key, pkg_no, out_dir, want_pdf, export_pdf=None, prog=None):
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{FILE_PREFIX[key]}_{pkg_no}"
     xlsx = folder / (name + ".xlsx")
+    finalize_print(wb.active, key)
     wb.save(xlsx)
     pdf = None
     if want_pdf and export_pdf:
