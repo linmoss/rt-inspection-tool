@@ -67,15 +67,20 @@ a{color:var(--accent2);text-decoration:none}
 </div>
 <section id="tab-import" class="card">
   <h2>导入焊接数据库</h2>
-  <div class="row"><label>选择文件</label><input type="file" id="file"></div>
-  <div class="row"><label>或文件路径</label><input type="text" id="path" placeholder="C:\...\焊接数据库.xlsm"><button class="act" id="btnImport">导入</button></div>
+  <div class="row"><label>选择文件</label><input type="file" id="file"><span style="color:var(--muted);font-size:12px">仅导入，浏览器不提供完整路径</span></div>
+  <div class="row"><label>或文件路径</label><input type="text" id="path" placeholder="C:\...\焊接数据库.xlsm" style="flex:1"><button class="act" id="btnImport">导入</button><button class="ghost" id="btnPickDb">浏览本机文件</button></div>
+  <div id="dbBrowseBox" style="display:none;border:1px solid var(--line);border-radius:6px;padding:10px;margin:6px 0">
+    <div class="row" style="margin-bottom:8px"><button class="ghost" id="btnDbUp">↑ 上级</button><span id="dbBrowsePath" style="color:var(--muted);font-size:12px;flex:1"></span></div>
+    <div id="dbBrowseList" style="max-height:200px;overflow:auto"></div>
+    <div style="color:var(--muted);font-size:12px;margin-top:6px">点击表格文件即按完整路径导入，之后设编号会自动回写该 Excel。</div>
+  </div>
   <div class="row"><label>人工数据</label><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="keepManual" checked> 重新导入时保留已分配的 RT 编号和备注（默认保留）</label></div>
   <div id="importMsg"></div>
   <p style="color:var(--muted)">导入「焊缝信息」和「RT委托设置」，会覆盖当前台账与参数。</p>
   <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
     <div class="row"><label>录入模板</label><a href="{{ api_base }}/api/template" class="ghost" style="text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:5px">下载录入模板（xlsm）</a><span style="color:var(--muted);font-size:12px">空白焊缝表 + 焊工名单 + 探伤详情公式 + 日报宏；填好保存后导入，也可直接当新项目数据库用</span></div>
-    <div class="row"><label>同步更新</label><button class="ghost" id="btnSync">从源文件重新读取</button><span id="sourceInfo" style="color:var(--muted);font-size:12px"></span></div>
-    <p style="color:var(--muted);font-size:12px">用「文件路径」导入后会记住源文件。以后在 Excel 里改好保存，点「从源文件重新读取」即可同步，不用重新选文件。表格内容为准。</p>
+    <div class="row"><label>同步更新</label><button class="ghost" id="btnSync">从源文件重新读取</button><button class="ghost" id="btnSyncCodes">回写编号到 Excel</button><a id="btnDlDb" href="{{ api_base }}/api/source/download" class="ghost" style="display:none;text-decoration:none">下载已回填编号的数据库</a><span id="sourceInfo" style="color:var(--muted);font-size:12px;flex:1"></span></div>
+    <p style="color:var(--muted);font-size:12px">用「浏览本机文件」或「或文件路径」导入会记住完整路径：软件里批量设编号后自动回写该 Excel；Excel 改好保存后可点「从源文件重新读取」。用「选择文件」上传不记录路径，也不会回写。</p>
   </div>
 </section>
 
@@ -109,6 +114,7 @@ a{color:var(--accent2);text-decoration:none}
     <button class="ghost" id="btnClearAssign">清除选中编号</button>
     <span id="ledgerInfo" style="color:var(--muted)"></span>
   </div>
+  <div id="assignMsg"></div>
   <div class="scroll"><table><thead><tr>
     <th style="width:34px"><input type="checkbox" id="chkAll"></th><th>行</th><th>管线号</th><th>单线号</th><th>焊口号</th><th>规格</th><th>材质</th><th>焊工</th><th>方法</th><th>一次编号</th><th>二次编号</th><th>合格级别</th><th>备注</th>
   </tr></thead><tbody id="weldBody"></tbody></table></div>
@@ -281,16 +287,46 @@ async function apiJSON(url, opts, timeoutMs){
   }finally{ clearTimeout(timer) }
 }
 
-async function loadSource(){
+let dbBrowseCur='';
+async function dbBrowse(path){
+  const r=await apiJSON('/api/pkg/browse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:path||'',files:true})},15000);
+  dbBrowseCur=r.path||'';
+  $('#dbBrowsePath').textContent=r.path||'（计算机）';
+  const up=$('#btnDbUp'); up.dataset.parent=r.parent||''; up.disabled=!r.parent;
+  const dirs=(r.dirs||[]).map(d=>`<div class="db-browse-item" data-p="${escHtml(d)}" style="padding:4px 8px;cursor:pointer;border-bottom:1px solid var(--line)">📁 ${escHtml(d)}</div>`).join('');
+  const files=(r.files||[]).map(f=>`<div class="db-browse-item" data-p="${escHtml(f)}" style="padding:4px 8px;cursor:pointer;border-bottom:1px solid var(--line);color:var(--accent2)">📄 ${escHtml(f)}</div>`).join('');
+  $('#dbBrowseList').innerHTML=dirs+files||'<span style="color:var(--muted)">无子目录或表格文件</span>';
+  $$('#dbBrowseList .db-browse-item').forEach(el=>el.onclick=()=>{
+    const p=el.dataset.p;
+    if(/\.(xlsx|xlsm|xls)$/i.test(p)){
+      $('#path').value=p; $('#file').value='';
+      $('#dbBrowseBox').style.display='none';
+      $('#btnImport').click();
+    }else dbBrowse(p);
+  });
+}
+$('#btnPickDb').onclick=()=>{
+  const box=$('#dbBrowseBox');
+  if(box.style.display==='block'){box.style.display='none';return}
+  box.style.display='block';
+  const cur=$('#path').value.trim();
+  dbBrowse(cur?cur.split(/[\\/]/).slice(0,-1).join('\\'):'');
+};
+$('#btnDbUp').onclick=()=>dbBrowse($('#btnDbUp').dataset.parent||'');
+$('#file').onchange=e=>{if(e.target.files&&e.target.files[0]) $('#path').value=''};
+
+async function loadSource(keepTyped){
   try{
     const r=await apiJSON('/api/source',{},15000);
     const s=r.source;
     if(s&&s.exists){
-      $('#path').value=s.path;
-      $('#sourceInfo').innerHTML=`源文件：${s.path.split(/[\\/]/).pop()} ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
+      if(!keepTyped) $('#path').value=s.path;
+      $('#sourceInfo').innerHTML=`源文件：<span title="${escHtml(s.path)}">${escHtml(s.path)}</span> ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
     }else{
-      $('#sourceInfo').textContent=s&&!s.exists?'源文件已不存在，请重新选择文件':'尚未记住源文件，用「文件路径」导入一次即可启用同步';
+      if(!keepTyped) $('#path').value='';
+      $('#sourceInfo').textContent=r.has_upload?`已按「选择文件」导入「${r.upload_name}」，未记录完整路径；如需设编号自动回写，请用「浏览本机文件」导入`:'尚未记住源文件，用「浏览本机文件」或「或文件路径」导入一次即可启用同步与编号回写';
     }
+    $('#btnDlDb').style.display=r.has_upload?'':'none';
   }catch(e){ $('#sourceInfo').textContent='读取源文件信息失败：'+e.message }
 }
 $('#btnImport').onclick=async()=>{
@@ -304,9 +340,24 @@ $('#btnImport').onclick=async()=>{
   msg($('#importMsg'),'导入中…（近 7000 行约需 5 秒，请勿重复点击）');
   try{
     const r=await apiJSON('/api/import',{method:'POST',body:fd},300000);
-    if(r.ok){msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}`);loadSource()}
+    if(r.ok){
+      const extra=r.upload
+        ? `。导入的是「${r.orig_name}」的副本，未记录完整路径，设编号不会回写 Excel；请用「浏览本机文件」导入`
+        : `。已记住完整路径：${r.source_path}，设编号会自动回写该 Excel`;
+      msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}${extra}`);
+      if(r.upload){ $('#path').value=''; loadSource(true) } else { $('#path').value=r.source_path; loadSource() }
+    }
     else msg($('#importMsg'),'导入失败：'+r.error,true);
   }catch(e){ msg($('#importMsg'),'导入失败：'+e.message,true) }
+  finally{ btn.disabled=false }
+};
+$('#btnSyncCodes').onclick=async()=>{
+  const btn=$('#btnSyncCodes'); btn.disabled=true;
+  try{
+    const r=await apiJSON('/api/source/sync-codes',{method:'POST'},60000);
+    msg($('#importMsg'),r.ok?`已把台账编号回写到 ${r.path}，共更新 ${r.changed} 处`:'回写失败：'+r.error,!r.ok);
+    if(r.ok) loadSource();
+  }catch(e){ msg($('#importMsg'),'回写失败：'+e.message,true) }
   finally{ btn.disabled=false }
 };
 $('#btnSync').onclick=async()=>{
@@ -352,14 +403,20 @@ $('#btnLoadWelds').onclick=loadWelds;
 $('#ledgerType').onchange=loadWelds;
 $('#chkAll').onchange=e=>$$('.pick').forEach(c=>c.checked=e.target.checked);
 function picked(){return $$('.pick:checked').map(c=>c.value)}
+function syncFeedback(sync){
+  if(!sync) return '';
+  if(sync.ok) return `；已自动回写 Excel ${sync.changed} 处（${(sync.cols&&sync.cols.rt1)||'-'} / ${(sync.cols&&sync.cols.rt2)||'-'} 列）`;
+  return `；Excel 回写失败：${sync.error}`;
+}
 $('#btnAssign').onclick=async()=>{
   const r=await fetch('/api/welds/assign',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({ids:picked(),code:$('#assignCode').value.trim(),type:$('#ledgerType').value})}).then(x=>x.json());
-  if(r.ok){msg($('#genMsg'),'');loadWelds()} else alert(r.error);
+  if(r.ok){msg($('#assignMsg'),`已分配 ${r.updated} 条${syncFeedback(r.sync)}`,!!(r.sync&&!r.sync.ok));loadWelds()} else alert(r.error);
 };
 $('#btnClearAssign').onclick=async()=>{
-  await fetch('/api/welds/clear',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({ids:picked(),type:$('#ledgerType').value})});
+  const r=await fetch('/api/welds/clear',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ids:picked(),type:$('#ledgerType').value})}).then(x=>x.json());
+  msg($('#assignMsg'),`已清除 ${r.updated} 条${syncFeedback(r.sync)}`,!!(r.sync&&!r.sync.ok));
   loadWelds();
 };
 

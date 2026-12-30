@@ -26,6 +26,7 @@ from openpyxl.utils.cell import range_boundaries
 from werkzeug.exceptions import HTTPException
 
 import features
+import source_sync
 import sht3503
 import pkg_data
 import pressure_package
@@ -570,6 +571,7 @@ def api_capabilities():
         endpoints=[
             "/api/health", "/api/capabilities", "/api/import", "/api/source", "/api/sync",
             "/api/template", "/api/settings", "/api/welds", "/api/welds/assign",
+            "/api/source/sync-codes", "/api/source/download",
             "/api/welds/clear", "/api/codes", "/api/task/<tid>", "/api/generate",
             "/api/gens", "/api/report-options", "/api/weld-record", "/api/reports",
             "/api/sht-generate", "/api/history", "/api/download/<name>",
@@ -581,6 +583,20 @@ def api_capabilities():
 
 
 SOURCE_FILE = DATA_DIR / "source.json"
+LAST_UPLOAD_NAME = DATA_DIR / "last_upload_name.txt"
+
+
+def last_upload_path():
+    """「选择文件」上传时保留的副本，供下载回填编号后的数据库。"""
+    hits = sorted(DATA_DIR.glob("last_upload.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return hits[0] if hits else None
+
+
+def clear_source():
+    try:
+        SOURCE_FILE.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def remember_source(path, upload=False):
@@ -607,6 +623,28 @@ def source_info():
         return info
     except Exception:
         return None
+
+
+def sync_codes_to_source(path=None):
+    """把软件台账里的 RT 编号回写 Excel 源文件（不破坏 VBA/公式/外部链接）。"""
+    explicit = bool(path)
+    if path is None:
+        info = source_info()
+        if not info or not info.get("exists"):
+            return {"ok": False, "error": "未记录源文件完整路径，无法回写 Excel；请用「浏览本机文件」或「文件路径」导入"}
+        path = info["path"]
+    if not Path(path).exists():
+        return {"ok": False, "error": "源文件已不存在，无法回写"}
+    with db() as conn:
+        rows = conn.execute("SELECT src_row, rt1, rt2 FROM welds").fetchall()
+    updates = {int(r["src_row"]): {"rt1": r["rt1"] or "", "rt2": r["rt2"] or ""} for r in rows}
+    try:
+        changed, cols = source_sync.write_codes(path, updates)
+        if not explicit:
+            remember_source(path)
+        return {"ok": True, "changed": changed, "path": str(path), "cols": cols}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "path": str(path)}
 
 
 def apply_import(path, keep_manual=False):
@@ -662,11 +700,18 @@ def api_import():
     # 默认保留软件内已分配的 RT 编号和备注，避免重新导入把人工成果冲掉。
     keep_manual = request.form.get("keep_manual", "1").strip().lower() not in ("0", "false", "no")
     tmp = None
+    orig_name = ""
     if f and f.filename:
         suffix = Path(f.filename).suffix or ".xlsm"
-        tmp = DATA_DIR / ("upload" + suffix)
+        for old in DATA_DIR.glob("last_upload.*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        tmp = DATA_DIR / ("last_upload" + suffix)
         f.save(tmp)
         path = str(tmp)
+        orig_name = Path(f.filename).name
     if not path or not Path(path).exists():
         return jsonify(ok=False, error="文件不存在，请选择有效的 xlsm/xlsx 文件"), 400
     if IMPORT_ROOTS and not f:
@@ -678,18 +723,41 @@ def api_import():
             return jsonify(ok=False, error="文件路径不在服务器允许的导入目录内"), 400
     try:
         count, codes = apply_import(path, keep_manual=keep_manual)
-        remember_source(path, upload=bool(f and f.filename))
-        return jsonify(ok=True, weld_count=count, codes=codes)
+        if orig_name:
+            # 上传文件拿不到完整路径：清掉旧记忆，避免界面显示成别的盘符路径
+            clear_source()
+            LAST_UPLOAD_NAME.write_text(orig_name, encoding="utf-8")
+            return jsonify(ok=True, weld_count=count, codes=codes, upload=True,
+                           orig_name=orig_name, source_path=None)
+        remember_source(path)
+        return jsonify(ok=True, weld_count=count, codes=codes, upload=False,
+                       orig_name=Path(path).name, source_path=str(path))
     except Exception as e:
         return jsonify(ok=False, error=str(e)), 400
-    finally:
-        if tmp and tmp.exists():
-            tmp.unlink()
 
 
 @app.get("/api/source")
 def api_source():
-    return jsonify(ok=True, source=source_info())
+    info = source_info()
+    up = last_upload_path()
+    return jsonify(ok=True, source=info,
+                   upload_name=LAST_UPLOAD_NAME.read_text(encoding="utf-8").strip() if LAST_UPLOAD_NAME.exists() else "",
+                   has_upload=bool(up))
+
+
+@app.post("/api/source/sync-codes")
+def api_source_sync_codes():
+    return jsonify(sync_codes_to_source())
+
+
+@app.get("/api/source/download")
+def api_source_download():
+    up = last_upload_path()
+    if not up:
+        return "没有可下载的上传副本", 404
+    sync_codes_to_source(up)
+    name = LAST_UPLOAD_NAME.read_text(encoding="utf-8").strip() if LAST_UPLOAD_NAME.exists() else up.name
+    return send_file(up, as_attachment=True, download_name=name)
 
 
 @app.post("/api/sync")
@@ -803,7 +871,8 @@ def api_welds_assign():
         return jsonify(ok=False, error="未选择焊口"), 400
     with db() as conn:
         conn.executemany(f"UPDATE welds SET {field}=? WHERE id=?", [(code, int(i)) for i in ids])
-    return jsonify(ok=True, updated=len(ids), field=field)
+    sync = sync_codes_to_source()
+    return jsonify(ok=True, updated=len(ids), field=field, sync=sync)
 
 
 @app.post("/api/welds/clear")
@@ -814,7 +883,8 @@ def api_welds_clear():
     field = "rt2" if "二" in typ else "rt1"
     with db() as conn:
         conn.executemany(f"UPDATE welds SET {field}='' WHERE id=?", [(int(i),) for i in ids])
-    return jsonify(ok=True, updated=len(ids))
+    sync = sync_codes_to_source()
+    return jsonify(ok=True, updated=len(ids), sync=sync)
 
 
 @app.post("/api/codes")
@@ -1556,15 +1626,17 @@ def api_pkg_browse():
     try:
         if not p.exists() or not p.is_dir():
             return jsonify(ok=False, error="目录不存在"), 400
-        dirs = []
+        dirs, files = [], []
         for c in sorted(p.iterdir(), key=lambda x: x.name.lower()):
-            if c.is_dir():
-                try:
+            try:
+                if c.is_dir():
                     dirs.append(str(c))
-                except OSError:
-                    pass
+                elif data.get("files") and c.is_file() and c.suffix.lower() in (".xlsx", ".xlsm", ".xls") and not c.name.startswith("~$"):
+                    files.append(str(c))
+            except OSError:
+                pass
         parent = str(p.parent) if p.parent != p else None
-        return jsonify(ok=True, path=str(p), parent=parent, dirs=dirs)
+        return jsonify(ok=True, path=str(p), parent=parent, dirs=dirs, files=files)
     except PermissionError:
         return jsonify(ok=False, error="无权限访问该目录"), 403
     except Exception as e:

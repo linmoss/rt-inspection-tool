@@ -97,6 +97,8 @@ dist/RT探伤委托单生成工具.exe   免安装可执行程序
 | `GET` | `/api/capabilities` |
 | `POST` | `/api/import` |
 | `GET` | `/api/source` |
+| `POST` | `/api/source/sync-codes` |
+| `GET` | `/api/source/download` |
 | `POST` | `/api/sync` |
 | `GET` | `/api/template` |
 | `GET` | `/api/settings` |
