@@ -67,7 +67,7 @@ a{color:var(--accent2);text-decoration:none}
 </div>
 <section id="tab-import" class="card">
   <h2>导入焊接数据库</h2>
-  <div class="row"><label>选择文件</label><input type="file" id="file"><span style="color:var(--muted);font-size:12px">仅导入，浏览器不提供完整路径</span></div>
+  <div class="row"><label>选择文件</label><input type="file" id="file"><span style="color:var(--muted);font-size:12px">自动匹配本机原文件，设编号直接写回该 Excel</span></div>
   <div class="row"><label>或文件路径</label><input type="text" id="path" placeholder="C:\...\焊接数据库.xlsm" style="flex:1"><button class="act" id="btnImport">导入</button><button class="ghost" id="btnPickDb">浏览本机文件</button></div>
   <div id="dbBrowseBox" style="display:none;border:1px solid var(--line);border-radius:6px;padding:10px;margin:6px 0">
     <div class="row" style="margin-bottom:8px"><button class="ghost" id="btnDbUp">↑ 上级</button><span id="dbBrowsePath" style="color:var(--muted);font-size:12px;flex:1"></span></div>
@@ -80,7 +80,7 @@ a{color:var(--accent2);text-decoration:none}
   <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
     <div class="row"><label>录入模板</label><a href="{{ api_base }}/api/template" class="ghost" style="text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:5px">下载录入模板（xlsm）</a><span style="color:var(--muted);font-size:12px">空白焊缝表 + 焊工名单 + 探伤详情公式 + 日报宏；填好保存后导入，也可直接当新项目数据库用</span></div>
     <div class="row"><label>同步更新</label><button class="ghost" id="btnSync">从源文件重新读取</button><button class="ghost" id="btnSyncCodes">回写编号到 Excel</button><a id="btnDlDb" href="{{ api_base }}/api/source/download" class="ghost" style="display:none;text-decoration:none">下载已回填编号的数据库</a><span id="sourceInfo" style="color:var(--muted);font-size:12px;flex:1"></span></div>
-    <p style="color:var(--muted);font-size:12px">用「浏览本机文件」或「或文件路径」导入会记住完整路径：软件里批量设编号后自动回写该 Excel；Excel 改好保存后可点「从源文件重新读取」。用「选择文件」上传不记录路径，也不会回写。</p>
+    <p style="color:var(--muted);font-size:12px">导入后自动记住本机 Excel 完整路径：软件里批量设编号会直接写入该表格，无需重新下载。Excel 里改好保存后可点「从源文件重新读取」。</p>
   </div>
 </section>
 
@@ -324,9 +324,9 @@ async function loadSource(keepTyped){
       $('#sourceInfo').innerHTML=`源文件：<span title="${escHtml(s.path)}">${escHtml(s.path)}</span> ｜ 上次同步 ${s.synced_at} ${s.changed?'<b style="color:#a11212">（文件已更新）</b>':''}`;
     }else{
       if(!keepTyped) $('#path').value='';
-      $('#sourceInfo').textContent=r.has_upload?`已按「选择文件」导入「${r.upload_name}」，未记录完整路径；如需设编号自动回写，请用「浏览本机文件」导入`:'尚未记住源文件，用「浏览本机文件」或「或文件路径」导入一次即可启用同步与编号回写';
+      $('#sourceInfo').textContent=r.has_upload?`已按「选择文件」导入「${r.upload_name}」，本机未找到同名原文件，设编号不会回写；请用「浏览本机文件」导入`:'尚未记住源文件，导入一次即可启用同步与编号回写';
     }
-    $('#btnDlDb').style.display=r.has_upload?'':'none';
+    $('#btnDlDb').style.display=(r.has_upload && !(r.source&&r.source.exists))?'':'none';
   }catch(e){ $('#sourceInfo').textContent='读取源文件信息失败：'+e.message }
 }
 $('#btnImport').onclick=async()=>{
@@ -334,18 +334,19 @@ $('#btnImport').onclick=async()=>{
   const f=$('#file').files[0];
   const p=$('#path').value.trim();
   if(!f && !p){ msg($('#importMsg'),'请先选择文件或填写文件路径',true); return }
-  if(f) fd.append('file',f); else fd.append('path',p);
+  if(f){ fd.append('file',f); fd.append('file_size',f.size); fd.append('file_mtime',f.lastModified||0) } else fd.append('path',p);
   fd.append('keep_manual', $('#keepManual').checked ? '1' : '0');
   const btn=$('#btnImport'); btn.disabled=true;
   msg($('#importMsg'),'导入中…（近 7000 行约需 5 秒，请勿重复点击）');
   try{
     const r=await apiJSON('/api/import',{method:'POST',body:fd},300000);
     if(r.ok){
-      const extra=r.upload
-        ? `。导入的是「${r.orig_name}」的副本，未记录完整路径，设编号不会回写 Excel；请用「浏览本机文件」导入`
-        : `。已记住完整路径：${r.source_path}，设编号会自动回写该 Excel`;
-      msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}${extra}`);
-      if(r.upload){ $('#path').value=''; loadSource(true) } else { $('#path').value=r.source_path; loadSource() }
+      const extra=r.bound&&r.source_path
+        ? `。已定位本机文件：${r.source_path}，设编号会直接写入该 Excel`
+        : `。本机未找到「${r.orig_name}」的完整路径，设编号不会回写；请用「浏览本机文件」导入`;
+      msg($('#importMsg'),`成功导入 ${r.weld_count} 条焊口。已有编号：${r.codes.join('、')||'无'}${extra}`,!r.bound);
+      if(r.bound&&r.source_path){ $('#path').value=r.source_path; loadSource(true) }
+      else { $('#path').value=''; loadSource(true) }
     }
     else msg($('#importMsg'),'导入失败：'+r.error,true);
   }catch(e){ msg($('#importMsg'),'导入失败：'+e.message,true) }

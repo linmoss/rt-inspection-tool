@@ -625,6 +625,109 @@ def source_info():
         return None
 
 
+_SKIP_DIRS = {"appdata", "windows", "program files", "program files (x86)",
+              "programdata", "node_modules", ".git", "__pycache__", "$recycle.bin",
+              "system volume information", ".workbuddy", "site-packages"}
+
+
+def _candidate_roots():
+    """上传文件拿不到完整路径时，在本机常见目录里按文件名+大小+修改时间反查真实路径。"""
+    roots = []
+
+    def add(p):
+        try:
+            q = Path(p).expanduser()
+            if q.is_dir():
+                roots.append(q)
+        except (OSError, ValueError):
+            pass
+
+    home = Path.home()
+    for sub in ("Desktop", "Documents", "Downloads"):
+        add(home / sub)
+    add(home / "WorkBuddy")
+    up = os.environ.get("USERPROFILE", "")
+    if up:
+        for sub in ("Desktop", "Documents", "Downloads"):
+            add(Path(up) / sub)
+    for letter in "CDEFG":
+        for sub in ("四川泸天化", "my", "Dowload", "Download", "测试软件", "工作", "文档"):
+            add(Path(letter + ":/") / sub)
+    for r in IMPORT_ROOTS:
+        add(r)
+    info = source_info()
+    if info and info.get("path"):
+        add(Path(info["path"]).parent)
+    seen, out = set(), []
+    for r in roots:
+        try:
+            k = str(r.resolve()).lower()
+        except OSError:
+            continue
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def _writable_file(p):
+    """Excel/WPS 正打开的文件会被锁住，回写会失败；优先绑定可写的那一份。"""
+    try:
+        with open(p, "r+b"):
+            return True
+    except OSError:
+        return False
+
+
+def resolve_local_path(name, size=None, mtime_ms=0):
+    """按浏览器上传的文件名/大小/最后修改时间定位本机原文件，返回完整路径或 None。"""
+    if not name:
+        return None
+    target = Path(name).name.lower()
+    want_size = int(size) if size else None
+    want_mtime = float(mtime_ms) / 1000.0 if mtime_ms else 0.0
+    data_dir = str(DATA_DIR.resolve()).lower()
+    home = str(Path.home().resolve()).lower()
+    hits = []
+    scanned = 0
+    for root in _candidate_roots():
+        for cur, dirs, files in os.walk(root, topdown=True):
+            dirs[:] = [d for d in dirs if d.lower() not in _SKIP_DIRS]
+            scanned += len(files)
+            if scanned > 250000:
+                break
+            for fn in files:
+                if fn.lower() != target or fn.startswith("~$"):
+                    continue
+                full = Path(cur) / fn
+                low = str(full.resolve()).lower()
+                if data_dir in low or "\\build\\" in low or "/build/" in low:
+                    continue
+                try:
+                    st = full.stat()
+                except OSError:
+                    continue
+                size_ok = want_size is None or st.st_size == want_size
+                mtime_ok = not want_mtime or abs(st.st_mtime - want_mtime) <= 2.0
+                if low.startswith(home + "\\desktop") or low.startswith(home + "/desktop"):
+                    priority = 4
+                elif "documents" in low or "downloads" in low:
+                    priority = 3
+                else:
+                    priority = 1
+                hits.append((int(size_ok and mtime_ok), int(size_ok),
+                             int(_writable_file(full)), priority,
+                             st.st_mtime, str(full)))
+            if scanned > 250000:
+                break
+        if scanned > 250000:
+            break
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    return hits[0][5]
+
+
 def sync_codes_to_source(path=None):
     """把软件台账里的 RT 编号回写 Excel 源文件（不破坏 VBA/公式/外部链接）。"""
     explicit = bool(path)
@@ -701,6 +804,7 @@ def api_import():
     keep_manual = request.form.get("keep_manual", "1").strip().lower() not in ("0", "false", "no")
     tmp = None
     orig_name = ""
+    resolved = None
     if f and f.filename:
         suffix = Path(f.filename).suffix or ".xlsm"
         for old in DATA_DIR.glob("last_upload.*"):
@@ -712,6 +816,11 @@ def api_import():
         f.save(tmp)
         path = str(tmp)
         orig_name = Path(f.filename).name
+        try:
+            mtime_ms = float(request.form.get("file_mtime") or 0)
+        except (TypeError, ValueError):
+            mtime_ms = 0
+        resolved = resolve_local_path(orig_name, tmp.stat().st_size, mtime_ms)
     if not path or not Path(path).exists():
         return jsonify(ok=False, error="文件不存在，请选择有效的 xlsm/xlsx 文件"), 400
     if IMPORT_ROOTS and not f:
@@ -724,14 +833,18 @@ def api_import():
     try:
         count, codes = apply_import(path, keep_manual=keep_manual)
         if orig_name:
-            # 上传文件拿不到完整路径：清掉旧记忆，避免界面显示成别的盘符路径
+            if resolved:
+                # 按文件名+大小+修改时间反查到本机原文件：直接绑定，设编号时写入真实 Excel
+                remember_source(resolved)
+                return jsonify(ok=True, weld_count=count, codes=codes, upload=True,
+                               orig_name=orig_name, source_path=str(resolved), bound=True)
             clear_source()
             LAST_UPLOAD_NAME.write_text(orig_name, encoding="utf-8")
             return jsonify(ok=True, weld_count=count, codes=codes, upload=True,
-                           orig_name=orig_name, source_path=None)
+                           orig_name=orig_name, source_path=None, bound=False)
         remember_source(path)
         return jsonify(ok=True, weld_count=count, codes=codes, upload=False,
-                       orig_name=Path(path).name, source_path=str(path))
+                       orig_name=Path(path).name, source_path=str(path), bound=True)
     except Exception as e:
         return jsonify(ok=False, error=str(e)), 400
 
