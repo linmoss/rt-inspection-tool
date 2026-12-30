@@ -709,10 +709,10 @@ def api_sync():
 
 @app.get("/api/template")
 def api_template():
-    p = BASE / "assets" / "焊缝信息录入模板_精简.xlsx"
+    p = BASE / "assets" / "焊接数据库模板.xlsm"
     if not p.exists():
         return "模板不存在", 404
-    return send_file(p, as_attachment=True, download_name="焊缝信息录入模板_精简.xlsx")
+    return send_file(p, as_attachment=True, download_name="焊接数据库模板.xlsm")
 
 
 @app.get("/api/settings")

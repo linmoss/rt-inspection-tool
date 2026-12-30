@@ -73,7 +73,7 @@ a{color:var(--accent2);text-decoration:none}
   <div id="importMsg"></div>
   <p style="color:var(--muted)">导入「焊缝信息」和「RT委托设置」，会覆盖当前台账与参数。</p>
   <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
-    <div class="row"><label>录入模板</label><a href="{{ api_base }}/api/template" class="ghost" style="text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:5px">下载精简模板（32列）</a><span style="color:var(--muted);font-size:12px">按表头填写，可删掉不用的行；导入自动识别列</span></div>
+    <div class="row"><label>录入模板</label><a href="{{ api_base }}/api/template" class="ghost" style="text-decoration:none;padding:6px 12px;border:1px solid var(--line);border-radius:5px">下载录入模板（xlsm）</a><span style="color:var(--muted);font-size:12px">空白焊缝表 + 焊工名单 + 探伤详情公式 + 日报宏；填好保存后导入，也可直接当新项目数据库用</span></div>
     <div class="row"><label>同步更新</label><button class="ghost" id="btnSync">从源文件重新读取</button><span id="sourceInfo" style="color:var(--muted);font-size:12px"></span></div>
     <p style="color:var(--muted);font-size:12px">用「文件路径」导入后会记住源文件。以后在 Excel 里改好保存，点「从源文件重新读取」即可同步，不用重新选文件。表格内容为准。</p>
   </div>
